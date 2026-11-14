@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.2
+
+* Remove an accidental `byebug` require that caused scans to fail when development dependencies were not installed
+* Avoid false-positive XSS findings for route helpers in block-form `link_to` calls
+* Preserve dots in reported paths and stable warning fingerprints when scanning with `.` as the root
+* Require `tty-table` 0.10 or newer
+
 ## 1.0.1
 
 * various nil handling fixes
