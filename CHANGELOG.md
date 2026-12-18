@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 1.2.0
+## 1.1.0
 
 * fix scanning gaps and scan more files
 * Rewrite user input tracking
