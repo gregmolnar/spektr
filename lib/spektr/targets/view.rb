@@ -6,15 +6,10 @@ module Spektr
 
       def initialize(path, content)
         super
-        @calls = []
-        Spektr.logger.debug "loading #{path}"
         @view_path = nil
-        @path = path
         if match_data = path.match(%r{views/(.+?)\.})
           @view_path = match_data[1]
         end
-        @ast = Prism.parse(source(content))
-        @ast.value.accept(self)
         @name = @view_path
       end
 
@@ -25,7 +20,7 @@ module Spektr
           Erubi.new(content, trim_mode: '-').src
           # Herb.extract_ruby(content)
         when :haml
-          Haml::Engine.new(content).precompiled
+          Haml::Engine.new.call(content)
         when :slim
           erb = Slim::ERBConverter.new.call(content)
           Erubi.new(erb, trim_mode: '-').src

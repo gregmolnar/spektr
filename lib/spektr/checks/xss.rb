@@ -16,7 +16,7 @@ module Spektr
         calls.concat(@target.find_calls(:raw))
         calls.each do |call|
           ::Spektr.logger.debug "Checking arguments in #{@target.path} at line #{call.location.start_line}"
-          call.arguments.arguments.each do |argument|
+          call.arguments&.arguments&.each do |argument|
             if user_input?(argument)
               warn! @target, self, call.location, "Cross-Site Scripting: Unescaped user input"
             end
@@ -27,7 +27,7 @@ module Spektr
         end
         calls.each do |call|
           ::Spektr.logger.debug "Checking arguments in #{@target.path} at line #{call.location.start_line}"
-          call.arguments.arguments.each do |argument|
+          call.arguments&.arguments&.each do |argument|
             if user_input?(argument)
               warn! @target, self, call.location, "Cross-Site Scripting: Unescaped user input"
             end

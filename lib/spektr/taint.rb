@@ -1,0 +1,447 @@
+module Spektr
+  # Decides whether an expression can carry user input.
+  #
+  # Sources are `params`, `cookies` and `request`. Values are followed through:
+  #
+  # * local variables, scoped to their method and resolved by position: an
+  #   unconditional reassignment replaces the earlier value, a conditional one
+  #   (inside if/case/loops/blocks/...) adds to it
+  # * block parameters (`params[:ids].each { |id| ... }`)
+  # * instance variables within a class, and from controller actions to their views
+  # * method parameters, by looking at the call sites of the method across the app
+  # * return values of methods called without a receiver in the same file
+  #
+  # Calls that cannot return attacker controlled strings (`to_i`, predicates,
+  # record lookups, route helpers, ...) stop the propagation. Arguments of other
+  # calls flow into the result for helpers and module functions, but for methods
+  # on an object only when they build strings or collections (`+`, `merge`, ...).
+  class Taint
+    SOURCES = %i[params cookies request].freeze
+
+    # Methods whose return value cannot carry an attacker controlled string.
+    SAFE_METHODS = %i[
+      to_i to_f to_r to_c to_d size length count bytesize hash object_id class
+      == != < > <= >= <=> === ! =~ !~
+    ].freeze
+
+    # Kernel functions that convert their argument to a number or fail.
+    SAFE_FUNCTIONS = %i[Integer Float Rational Complex].freeze
+
+    # Route helpers (`post_path(params[:id])`) escape their arguments.
+    ROUTE_HELPER = /_(path|url)\z/
+
+    # Methods that look records up or build queries: their result is a record or
+    # relation, not the (user supplied) arguments. Unsafe arguments to them are
+    # reported by the checks for those calls (e.g. SQL injection).
+    QUERY_METHODS = %i[
+      find find_by find_by! find_sole_by find_or_create_by find_or_create_by! find_or_initialize_by
+      create_or_find_by create_or_find_by! find_each find_in_batches in_batches where not rewhere
+      order reorder limit offset page per includes preload eager_load joins left_joins
+      left_outer_joins group having select reselect distinct pluck pick ids first last take sole
+      exists? count sum minimum maximum average calculate none all unscoped scoping lock
+      authorize policy_scope
+    ].freeze
+
+    # Methods on an object whose result contains their arguments.
+    PROPAGATING_METHODS = %i[
+      + << concat prepend insert % * format sprintf gsub gsub! sub sub! tr replace join
+      merge merge! reverse_merge reverse_merge! with_defaults update deep_merge push append unshift
+      zip union fetch dig values_at
+    ].freeze
+
+    # How many method calls deep values are followed through parameters.
+    MAX_CALL_DEPTH = 5
+
+    def initialize(app)
+      @app = app
+      @cache = {}
+      @in_progress = {}
+      @call_depth = 0
+    end
+
+    def tainted?(node, target)
+      return false if node.nil? || target.nil?
+
+      key = [target.object_id, node.object_id]
+      return @cache[key] if @cache.key?(key)
+      # recursion (e.g. a recursive method): assume clean for this path
+      return false if @in_progress[key]
+
+      begin
+        @in_progress[key] = true
+        @cache[key] = !!evaluate(node, target)
+      ensure
+        @in_progress.delete(key)
+      end
+    end
+
+    private
+
+    def evaluate(node, target)
+      case node
+      when Prism::CallNode
+        call_tainted?(node, target)
+      when Prism::LocalVariableReadNode
+        local_tainted?(node.name, node.location.start_offset, target)
+      when Prism::ItLocalVariableReadNode
+        local_tainted?(:it, node.location.start_offset, target)
+      when Prism::InstanceVariableReadNode
+        ivar_tainted?(node.name, target)
+      when Prism::LocalVariableWriteNode, Prism::LocalVariableOrWriteNode, Prism::LocalVariableAndWriteNode,
+           Prism::LocalVariableOperatorWriteNode, Prism::InstanceVariableWriteNode, Prism::InstanceVariableOrWriteNode,
+           Prism::InstanceVariableAndWriteNode, Prism::InstanceVariableOperatorWriteNode, Prism::MultiWriteNode,
+           Prism::ImplicitNode
+        tainted?(node.value, target)
+      when Prism::InterpolatedStringNode, Prism::InterpolatedXStringNode, Prism::InterpolatedSymbolNode,
+           Prism::InterpolatedRegularExpressionNode, Prism::InterpolatedMatchLastLineNode
+        node.parts.any? { |part| tainted?(part, target) }
+      when Prism::EmbeddedStatementsNode, Prism::ElseNode, Prism::WhenNode, Prism::InNode, Prism::EnsureNode
+        tainted?(node.statements, target)
+      when Prism::EmbeddedVariableNode
+        tainted?(node.variable, target)
+      when Prism::StatementsNode
+        # the value of a sequence of statements is its last one
+        tainted?(node.body.last, target)
+      when Prism::ParenthesesNode
+        tainted?(node.body, target)
+      when Prism::BeginNode
+        [node.statements, node.rescue_clause, node.else_clause].any? { |part| tainted?(part, target) }
+      when Prism::RescueNode
+        tainted?(node.statements, target) || tainted?(node.subsequent, target)
+      when Prism::IfNode
+        tainted?(node.statements, target) || tainted?(node.subsequent, target)
+      when Prism::UnlessNode
+        tainted?(node.statements, target) || tainted?(node.else_clause, target)
+      when Prism::CaseNode, Prism::CaseMatchNode
+        node.conditions.any? { |condition| tainted?(condition, target) } || tainted?(node.else_clause, target)
+      when Prism::AndNode, Prism::OrNode
+        tainted?(node.left, target) || tainted?(node.right, target)
+      when Prism::RescueModifierNode
+        tainted?(node.expression, target) || tainted?(node.rescue_expression, target)
+      when Prism::ArrayNode, Prism::HashNode, Prism::KeywordHashNode
+        node.elements.any? { |element| tainted?(element, target) }
+      when Prism::ArgumentsNode
+        node.arguments.any? { |argument| tainted?(argument, target) }
+      when Prism::AssocNode
+        tainted?(node.key, target) || tainted?(node.value, target)
+      when Prism::AssocSplatNode
+        tainted?(node.value, target)
+      when Prism::BlockArgumentNode
+        tainted?(node.expression, target)
+      when Prism::SplatNode
+        tainted?(node.expression, target)
+      when Prism::RangeNode, Prism::FlipFlopNode
+        tainted?(node.left, target) || tainted?(node.right, target)
+      else
+        false
+      end
+    end
+
+    def call_tainted?(node, target)
+      return true if SOURCES.include?(node.name)
+      return false if safe_call?(node)
+      return true if tainted?(node.receiver, target)
+      return true if arguments_propagate?(node) && tainted?(node.arguments, target)
+      return true if node.block.is_a?(Prism::BlockArgumentNode) && tainted?(node.block.expression, target)
+
+      if node.receiver.nil? && (definition = target.find_method(node.name))
+        return returns_tainted?(definition, target)
+      end
+
+      false
+    end
+
+    def safe_call?(node)
+      SAFE_METHODS.include?(node.name) ||
+        node.name.end_with?('?') ||
+        (node.receiver.nil? && (SAFE_FUNCTIONS.include?(node.name) || node.name.match?(ROUTE_HELPER)))
+    end
+
+    # Whether the arguments of a call flow into its result.
+    def arguments_propagate?(node)
+      return false unless node.arguments
+      return false if QUERY_METHODS.include?(node.name)
+
+      case node.receiver
+      when nil
+        # helpers and Kernel functions (`format`, `url_for`, ...)
+        true
+      when Prism::ConstantReadNode, Prism::ConstantPathNode
+        # module functions such as CGI.unescape or Base64.decode64 transform their
+        # input, app models return records
+        !model_constant?(node.receiver) || PROPAGATING_METHODS.include?(node.name)
+      else
+        PROPAGATING_METHODS.include?(node.name)
+      end
+    end
+
+    def model_constant?(node)
+      name = node.full_name
+      @model_names ||= @app.models.map { |model| model.name.to_s }
+      @model_names.any? { |model| model == name || model.split('::').last == name.split('::').last }
+    rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+      false
+    end
+
+    # The value of a method is its last expression or any explicit `return`.
+    def returns_tainted?(definition, target)
+      return false unless definition.body
+
+      tainted?(definition.body, target) ||
+        descendants(definition.body, Prism::ReturnNode).any? { |ret| tainted?(ret.arguments, target) }
+    end
+
+    # Bindings of a local variable visible at offset, newest first: assignments in
+    # the same method plus block and method parameters.
+    def local_tainted?(name, offset, target)
+      scope = target.def_at(offset)
+      bindings = local_writes(name, offset, scope, target) + parameter_bindings(name, offset, scope, target)
+
+      bindings.sort_by { |binding| -binding[:offset] }.each do |binding|
+        return true if binding[:tainted].call
+        # an assignment that always runs before the read hides older values
+        return false if binding[:kill] && unconditional?(binding[:node], offset, scope, target)
+      end
+      false
+    end
+
+    def local_writes(name, offset, scope, target)
+      target.lvar_writes.filter_map do |write|
+        next unless write.name == name && write.end_offset <= offset
+        next unless target.def_at(write.start_offset).equal?(scope)
+
+        { offset: write.start_offset, node: write.node, kill: write.kill, tainted: -> { tainted?(write.value, target) } }
+      end
+    end
+
+    def parameter_bindings(name, offset, scope, target)
+      bindings = target.blocks_at(offset).filter_map do |call, block|
+        next unless scope.nil? || scope.location.start_offset < block.location.start_offset
+        next unless block_parameter_names(block).include?(name)
+
+        tainted = -> { call && (tainted?(call.receiver, target) || tainted?(call.arguments, target)) }
+        { offset: block.location.start_offset, node: block, kill: true, tainted: tainted }
+      end
+
+      if scope && (parameter = find_parameter(scope.parameters, name))
+        bindings << {
+          offset: scope.location.start_offset, node: scope, kill: true,
+          tainted: -> { parameter_tainted?(scope, parameter, target) }
+        }
+      end
+      bindings
+    end
+
+    # Whether the assignment runs every time the code at offset runs, i.e. it is
+    # not inside a conditional or a block that does not also contain offset.
+    def unconditional?(write_node, offset, scope, target)
+      start = write_node.location.start_offset
+      target.branches.none? do |branch|
+        target.covers?(branch, start) && !target.covers?(branch, offset) &&
+          (scope.nil? || target.covers?(scope, branch.location.start_offset))
+      end
+    end
+
+    def ivar_tainted?(name, target)
+      writes = if target.respond_to?(:view_path)
+                 controller_ivar_writes(name, target)
+               else
+                 target.ivar_writes.select { |write| write.name == name }.map { |write| [write, target] }
+               end
+      writes.any? { |write, write_target| tainted?(write.value, write_target) }
+    end
+
+    # Instance variables a view can see: the ones assigned in the action that
+    # renders it and in the non-action methods (callbacks) of its controller.
+    def controller_ivar_writes(name, view)
+      @app.controllers.flat_map do |controller|
+        actions = controller.actions.select { |action| action.template == view.view_path }
+        next [] if actions.empty?
+
+        action_nodes = controller.actions.map(&:node)
+        controller.ivar_writes.select do |write|
+          next false unless write.name == name
+
+          definition = controller.def_at(write.start_offset)
+          actions.any? { |action| action.node.equal?(definition) } || !action_nodes.any? { |node| node.equal?(definition) }
+        end.map { |write| [write, controller] }
+      end
+    end
+
+    def parameter_tainted?(definition, parameter, target)
+      return false if @call_depth >= MAX_CALL_DEPTH
+
+      begin
+        @call_depth += 1
+        call_sites(definition, target).any? do |call, call_target|
+          argument_tainted?(call, call_target, definition, parameter, target)
+        end
+      ensure
+        @call_depth -= 1
+      end
+    end
+
+    def argument_tainted?(call, call_target, definition, parameter, target)
+      arguments = call.arguments&.arguments || []
+      keywords = arguments.last.is_a?(Prism::KeywordHashNode) ? arguments.last : nil
+      positional = arguments.reject { |argument| argument.equal?(keywords) || argument.is_a?(Prism::BlockArgumentNode) }
+      # with a splat we cannot tell positions apart
+      return true if positional.any? { |argument| argument.is_a?(Prism::SplatNode) && tainted?(argument, call_target) }
+
+      parameters = definition.parameters
+      case parameter
+      when Prism::RequiredParameterNode, Prism::OptionalParameterNode
+        index = positional_parameters(parameters).index(parameter)
+        index = positional.size - parameters.posts.size + parameters.posts.index(parameter) if parameters.posts.include?(parameter)
+        if (argument = positional[index])
+          tainted?(argument, call_target)
+        elsif parameter.is_a?(Prism::OptionalParameterNode)
+          tainted?(parameter.value, target)
+        end
+      when Prism::RestParameterNode
+        start = positional_parameters(parameters).size
+        positional[start...(positional.size - parameters.posts.size)]&.any? { |argument| tainted?(argument, call_target) }
+      when Prism::RequiredKeywordParameterNode, Prism::OptionalKeywordParameterNode
+        element = keywords&.elements&.find do |assoc|
+          assoc.is_a?(Prism::AssocNode) && assoc.key.is_a?(Prism::SymbolNode) && assoc.key.unescaped.to_sym == parameter.name
+        end
+        return tainted?(element.value, call_target) if element
+        return true if keywords&.elements&.any? { |assoc| assoc.is_a?(Prism::AssocSplatNode) && tainted?(assoc, call_target) }
+
+        parameter.is_a?(Prism::OptionalKeywordParameterNode) && tainted?(parameter.value, target)
+      when Prism::KeywordRestParameterNode
+        tainted?(keywords, call_target)
+      else
+        false
+      end
+    end
+
+    def positional_parameters(parameters)
+      parameters.requireds + parameters.optionals
+    end
+
+    def find_parameter(parameters, name)
+      return unless parameters
+
+      [*parameters.requireds, *parameters.optionals, parameters.rest, *parameters.posts,
+       *parameters.keywords, parameters.keyword_rest].compact.find do |parameter|
+        parameter.respond_to?(:name) && parameter.name == name
+      end
+    end
+
+    def block_parameter_names(block)
+      case (parameters = block.parameters)
+      when Prism::BlockParametersNode
+        names = []
+        if (inner = parameters.parameters)
+          [*inner.requireds, *inner.optionals, inner.rest, *inner.posts, *inner.keywords, inner.keyword_rest, inner.block].compact.each do |parameter|
+            names.concat(parameter_names(parameter))
+          end
+        end
+        names
+      when Prism::NumberedParametersNode
+        (1..parameters.maximum).map { |i| :"_#{i}" }
+      when Prism::ItParametersNode
+        [:it]
+      else
+        []
+      end
+    end
+
+    def parameter_names(parameter)
+      if parameter.is_a?(Prism::MultiTargetNode)
+        [*parameter.lefts, parameter.rest, *parameter.rights].compact.flat_map { |inner| parameter_names(inner) }
+      elsif parameter.is_a?(Prism::SplatNode)
+        parameter_names(parameter.expression)
+      elsif parameter.respond_to?(:name) && parameter.name
+        [parameter.name]
+      else
+        []
+      end
+    end
+
+    # Calls that may invoke definition, as [call, target] pairs:
+    #
+    # * initialize: `Klass.new(...)`, or `new(...)` from a class method
+    # * class methods: `Klass.method(...)`, or calls without a receiver from the same file
+    # * instance methods of a module (helpers, concerns): calls without a receiver anywhere
+    # * instance methods of a class: calls without a receiver from the same file or a
+    #   subclass, and `Klass.new(...).method(...)`
+    def call_sites(definition, target)
+      namespace = target.namespace_at(definition.location.start_offset)
+      class_name = namespace_name(namespace)
+      singleton = definition.receiver.is_a?(Prism::SelfNode) || namespace.is_a?(Prism::SingletonClassNode)
+
+      if definition.name == :initialize
+        return calls_named(:new, target).select do |call, call_target|
+          constant_named?(call.receiver, class_name) ||
+            # `new(...)` / `self.new(...)` from a class method of the same class
+            (call_target.equal?(target) && (call.receiver.nil? || call.receiver.is_a?(Prism::SelfNode)) &&
+              target.namespace_at(call.location.start_offset).equal?(namespace))
+        end
+      end
+
+      calls_named(definition.name, target).select do |call, call_target|
+        if call.receiver.nil?
+          if namespace.is_a?(Prism::ModuleNode)
+            true
+          else
+            call_target.equal?(target) || (class_name && call_target.parent.to_s.split('::').last == class_name)
+          end
+        elsif singleton
+          constant_named?(call.receiver, class_name)
+        else
+          call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :new && constant_named?(call.receiver.receiver, class_name)
+        end
+      end
+    end
+
+    def namespace_name(namespace)
+      case namespace
+      when Prism::ClassNode, Prism::ModuleNode
+        namespace.constant_path.full_name.split('::').last
+      when Prism::SingletonClassNode
+        nil
+      end
+    rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+      nil
+    end
+
+    def constant_named?(node, name)
+      return false unless name
+
+      case node
+      when Prism::ConstantReadNode, Prism::ConstantPathNode
+        node.full_name.split('::').last == name
+      else
+        false
+      end
+    rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+      false
+    end
+
+    def calls_named(name, target)
+      @calls_by_name ||= all_targets.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |each_target, index|
+        each_target.calls.each { |call| index[call.name] << [call, each_target] }
+      end
+      sites = @calls_by_name[name]
+      # the target being checked is not always part of the app (e.g. in tests)
+      sites += target.calls.select { |call| call.name == name }.map { |call| [call, target] } unless all_targets.include?(target)
+      sites
+    end
+
+    def all_targets
+      @all_targets ||= @app.respond_to?(:targets) ? @app.targets : []
+    end
+
+    def descendants(node, type, found = [])
+      node.compact_child_nodes.each do |child|
+        next if child.is_a?(Prism::DefNode)
+
+        found << child if child.is_a?(type)
+        descendants(child, type, found)
+      end
+      found
+    end
+  end
+end

@@ -3,6 +3,10 @@
 ## Unreleased
 
 * fix scanning gaps and scan more files
+* Rewrite user input tracking
+* Keep scanning when a file cannot be parsed or a check fails, and list those errors in the report
+* Support HAML 6 templates
+* Fix crashes in the XSS and SQL injection checks on calls without arguments
 
 ## 1.0.2
 

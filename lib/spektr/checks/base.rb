@@ -44,75 +44,9 @@ module Spektr
 
     def version_affected; end
 
+    # Whether node can carry user input. See Spektr::Taint.
     def user_input?(node)
-      return false if node.nil?
-      case node.type
-      when :call_node
-        return true if %i[params cookies request].include? node.name
-        return true if node.receiver && user_input?(node.receiver)
-        if node.arguments
-          node.arguments.arguments.each do |argument|
-            return true if user_input?(argument)
-          end
-        end
-      when :embedded_statements_node, :if_node, :else_node, :case_node, :embedded_variable_node
-        node.statements.body.each do |item|
-          return true if user_input? item
-        end
-      when :interpolated_string_node, :interpolated_x_string_node, :interpolated_symbol_node, :interpolated_regular_expression_node
-        node.parts.each do |part|
-          return true if user_input?(part)
-        end
-      when :keyword_hash_node, :hash_node
-        node.elements.each do |element|
-          return true if element.respond_to?(:key) && user_input?(element.key)
-          return true if user_input?(element.value)
-        end
-      when :array_node
-        node.elements.each do |element|
-          return true if user_input?(element)
-        end
-      # TODO: make this better. ivars can be overridden in the view as well and
-      # can be set in non controller targets too
-      when :instance_variable_read_node
-        return false unless @target.respond_to?(:view_path)
-        actions = []
-        @app.controllers.each do |controller|
-          actions = actions.concat controller.actions.select { |action|
-            action.template == @target.view_path
-          }
-        end
-        actions.each do |action|
-          next unless action.body
-          action.body.each do |exp|
-            return true if exp.respond_to?(:name) && exp.name == node.name && user_input?(exp)
-          end
-        end
-      when :local_variable_read_node
-        variable = @target.lvars.find do |n|
-          n.name == node.name
-        end
-        return if variable && variable.location.start_line == node.location.start_line
-        return user_input?(variable)
-      when :instance_variable_or_write_node, :local_variable_or_write_node
-        return user_input?(node.value)
-      when :instance_variable_write_node, :local_variable_write_node
-        return user_input? node.value
-      when :and_node, :or_node
-        return user_input?(node.left)
-        return user_input?(node.right)
-      when :splat_node
-        return user_input? node.expression
-      when :parentheses_node
-        node.body.body.each do |item|
-          return user_input? item
-        end
-      when :string_node, :symbol_node, :constant_read_node, :integer_node, :constant_path_node, :nil_node, :true_node, :false_node, :self_node, :global_variable_read_node
-        # do nothing
-      else
-        ::Spektr.logger.debug "Unknown argument type #{node.type.inspect} #{node.inspect}"
-      end
-      false
+      @app.taint.tainted?(node, @target)
     end
 
     # TODO: this doesn't work properly

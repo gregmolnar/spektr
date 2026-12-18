@@ -1,6 +1,6 @@
 module Spektr
   class App
-    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :rails_version,
+    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors, :rails_version,
                   :production_config, :gem_specs, :ruby_version
 
     def initialize(checks:, ignore: [], root: './')
@@ -15,6 +15,7 @@ module Spektr
       @app_files = []
       @config_files = []
       @warnings = []
+      @errors = []
       @json_output = {
         app: {},
         advisories: []
@@ -29,33 +30,14 @@ module Spektr
       loaded_files = []
 
       config_path = File.join(@root, 'config', 'environments', 'production.rb')
-      if File.exist?(config_path)
-        @production_config = Targets::Config.new(config_path,
-                                                 File.read(config_path, encoding: 'utf-8'))
-      end
+      @production_config = load_target(Targets::Config, config_path) if File.exist?(config_path)
 
-      @initializers = initializer_paths.map do |path|
-        loaded_files << path
-        Targets::Base.new(path, File.read(path))
-      end
-      @controllers = controller_paths.map do |path|
-        loaded_files << path
-        Targets::Controller.new(path, File.read(path, encoding: 'utf-8'))
-      end
-      @models = model_paths.map do |path|
-        loaded_files << path
-        Targets::Model.new(path, File.read(path, encoding: 'utf-8'))
-      end
-      @views = view_paths.map do |path|
-        loaded_files << path
-        Targets::View.new(path, File.read(path, encoding: 'utf-8'))
-      end
-      @routes = [File.join(@root, 'config', 'routes.rb')].map do |path|
-        next unless File.exist? path
-
-        loaded_files << path
-        Targets::Routes.new(path, File.read(path, encoding: 'utf-8'))
-      end.reject(&:nil?)
+      @initializers = load_targets(Targets::Base, initializer_paths, loaded_files)
+      @controllers = load_targets(Targets::Controller, controller_paths, loaded_files)
+      @models = load_targets(Targets::Model, model_paths, loaded_files)
+      @views = load_targets(Targets::View, view_paths, loaded_files)
+      routes_path = File.join(@root, 'config', 'routes.rb')
+      @routes = File.exist?(routes_path) ? load_targets(Targets::Routes, [routes_path], loaded_files) : []
       loaded_files << config_path
       # TODO: load non-app lib too
       @lib_files = load_remaining(find_files('lib'), loaded_files)
@@ -72,9 +54,15 @@ module Spektr
       @checks.each do |check|
         targets.each do |target|
           check.new(self, target).run
+        rescue StandardError => e
+          record_error(target.path, e, check)
         end
       end
       self
+    end
+
+    def taint
+      @taint ||= Taint.new(self)
     end
 
     def targets
@@ -109,6 +97,7 @@ module Spektr
         }
       end
 
+      @json_output[:errors] = @errors
       @json_output[:summary] = []
       @json_output[:checks] = @checks.collect(&:name)
 
@@ -141,10 +130,33 @@ module Spektr
     end
 
     def load_remaining(paths, loaded_files)
-      paths.reject { |path| loaded_files.include?(path) }.map do |path|
+      load_targets(Targets::Base, paths.reject { |path| loaded_files.include?(path) }, loaded_files)
+    end
+
+    def load_targets(klass, paths, loaded_files)
+      paths.filter_map do |path|
         loaded_files << path
-        Targets::Base.new(path, File.read(path, encoding: 'utf-8'))
+        load_target(klass, path)
       end
+    end
+
+    # A file that cannot be read or compiled is reported and skipped instead of
+    # aborting the whole scan.
+    def load_target(klass, path)
+      klass.new(path, File.read(path, encoding: 'utf-8'))
+    rescue StandardError => e
+      record_error(path, e)
+      nil
+    end
+
+    def record_error(path, error, check = nil)
+      ::Spektr.logger.warn "#{check&.name || 'Loading'} failed on #{path}: #{error.class}: #{error.message}"
+      ::Spektr.logger.debug error.backtrace&.join("\n")
+      @errors << {
+        path: path.to_s.delete_prefix(@root.to_s),
+        check: check&.name,
+        error: "#{error.class}: #{error.message}"
+      }
     end
 
     def find_files(path, extensions = 'rb')

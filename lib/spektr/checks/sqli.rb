@@ -26,13 +26,13 @@ module Spektr
         end
         [:calculate].each do |m|
           @target.find_calls(m).each do |call|
-            check_argument(call.arguments.arguments[1], m, call)
+            check_argument(call.arguments&.arguments&.[](1), m, call)
           end
         end
 
         [:delete_by, :destroy_by].each do |m|
           @target.find_calls(m).each do |call|
-            if call.arguments.arguments.first
+            if call.arguments&.arguments&.first
               check_argument(call.arguments.arguments.first, m, call)
             end
           end

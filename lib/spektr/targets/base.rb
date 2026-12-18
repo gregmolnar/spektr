@@ -3,13 +3,30 @@ module Spektr
     class Base < Prism::Visitor
       IGNORE_DIRECTIVE = /^\s*#\s*spektr:ignore\s+(.+)$/i
 
+      # Nodes that make the code inside them run conditionally (or not at all),
+      # so an assignment inside one does not necessarily replace earlier values.
+      BRANCH_NODES = [
+        Prism::IfNode, Prism::UnlessNode, Prism::CaseNode, Prism::CaseMatchNode,
+        Prism::WhileNode, Prism::UntilNode, Prism::ForNode, Prism::BlockNode,
+        Prism::LambdaNode, Prism::RescueNode, Prism::EnsureNode, Prism::AndNode,
+        Prism::OrNode, Prism::RescueModifierNode
+      ].freeze
+
+      # A local or instance variable assignment.
+      # kill: the assignment replaces the previous value (as opposed to `||=`, `+=`, ...)
+      VariableWrite = Struct.new(:name, :node, :value, :kill) do
+        def start_offset = node.location.start_offset
+        def end_offset = node.location.end_offset
+      end
+
       attr_accessor :path, :name, :options, :ast, :parent, :parent_modules, :methods, :calls, :interpolated_xstrings, :lvars
+      attr_reader :lvar_writes, :ivar_writes, :blocks, :branches, :namespaces
 
       def initialize(path, content)
         Spektr.logger.debug "loading #{path}"
-        @source_lines = content.lines
-        @ast = Prism.parse(content)
         @path = path
+        @source_lines = content.lines
+        @ast = Prism.parse(source(content))
         return unless @ast
         @name = ""
         @parent = ""
@@ -19,9 +36,19 @@ module Spektr
         @ivars = []
         @calls = []
         @interpolated_xstrings = []
+        @lvar_writes = []
+        @ivar_writes = []
+        @blocks = []
+        @branches = []
+        @namespaces = []
         @ast.value.accept(self)
         @name = @path.split('/').last if @name&.blank?
         @name = @name.prepend("#{@parent_modules.map(&:name).join('::')}::") if @name && @parent_modules.any?
+      end
+
+      # The Ruby source to analyse. Templates override this to compile to Ruby first.
+      def source(content)
+        content
       end
 
       def ignored_at?(line_number, check)
@@ -73,6 +100,26 @@ module Spektr
         @methods.find{|method| method.name == name }
       end
 
+      # Innermost method definition containing offset, nil at the top level.
+      def def_at(offset)
+        innermost(@methods, offset)
+      end
+
+      # Innermost class, module or singleton class containing offset.
+      def namespace_at(offset)
+        innermost(@namespaces, offset)
+      end
+
+      # Enclosing [call, block] pairs of offset, innermost first.
+      def blocks_at(offset)
+        @blocks.select { |_call, block| covers?(block, offset) }
+               .sort_by { |_call, block| -block.location.start_offset }
+      end
+
+      def covers?(node, offset)
+        node.location.start_offset <= offset && offset < node.location.end_offset
+      end
+
       def find_methods(node:, visibility: :all)
         Spektr::Extractors::Methods.new(visibility:).call(node).result
       end
@@ -80,10 +127,91 @@ module Spektr
 
       def visit_call_node(node)
         @calls << node
+        @blocks << [node, node.block] if node.block.is_a?(Prism::BlockNode)
         super
       end
 
+      def visit_lambda_node(node)
+        @blocks << [nil, node]
+        @branches << node
+        super
+      end
+
+      def visit_singleton_class_node(node)
+        @namespaces << node
+        super
+      end
+
+      def visit_local_variable_or_write_node(node)
+        @lvar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      def visit_local_variable_and_write_node(node)
+        @lvar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      def visit_local_variable_operator_write_node(node)
+        @lvar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      def visit_instance_variable_or_write_node(node)
+        @ivar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      def visit_instance_variable_and_write_node(node)
+        @ivar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      def visit_instance_variable_operator_write_node(node)
+        @ivar_writes << VariableWrite.new(node.name, node, node.value, false)
+        super
+      end
+
+      # a, b = value
+      def visit_multi_write_node(node)
+        multi_targets(node).each do |target|
+          if target.is_a?(Prism::LocalVariableTargetNode)
+            @lvar_writes << VariableWrite.new(target.name, target, node.value, true)
+          elsif target.is_a?(Prism::InstanceVariableTargetNode)
+            @ivar_writes << VariableWrite.new(target.name, target, node.value, true)
+          end
+        end
+        super
+      end
+
+      # for item in collection
+      def visit_for_node(node)
+        multi_targets(node.index).each do |target|
+          @lvar_writes << VariableWrite.new(target.name, target, node.collection, true) if target.is_a?(Prism::LocalVariableTargetNode)
+        end
+        @branches << node
+        super
+      end
+
+      # rescue => e
+      def visit_rescue_node(node)
+        if node.reference.is_a?(Prism::LocalVariableTargetNode)
+          @lvar_writes << VariableWrite.new(node.reference.name, node.reference, nil, true)
+        end
+        @branches << node
+        super
+      end
+
+      (BRANCH_NODES - [Prism::ForNode, Prism::RescueNode, Prism::LambdaNode]).each do |klass|
+        method_name = "visit_#{klass.name.split('::').last.gsub(/(?<!^)([A-Z])/, '_\\1').downcase}"
+        define_method(method_name) do |node|
+          @branches << node
+          super(node)
+        end
+      end
+
       def visit_class_node(node)
+        @namespaces << node
         @name = node.name.to_s
         case node.superclass
         when Prism::CallNode
@@ -103,6 +231,7 @@ module Spektr
       end
 
       def visit_module_node(node)
+        @namespaces << node
         @parent_modules << node.constant_path.parent.name if node.constant_path && node.constant_path.respond_to?(:parent) && node.constant_path.parent
         @parent_modules << node
         super
@@ -120,12 +249,33 @@ module Spektr
 
       def visit_local_variable_write_node(node)
         @lvars << node
+        @lvar_writes << VariableWrite.new(node.name, node, node.value, true)
         super
       end
 
       def visit_instance_variable_write_node(node)
         @ivars << node
+        @ivar_writes << VariableWrite.new(node.name, node, node.value, true)
         super
+      end
+
+      private
+
+      def innermost(nodes, offset)
+        nodes.select { |node| covers?(node, offset) }.max_by { |node| node.location.start_offset }
+      end
+
+      def multi_targets(node)
+        case node
+        when Prism::MultiWriteNode, Prism::MultiTargetNode
+          [*node.lefts, node.rest, *node.rights].compact.flat_map { |target| multi_targets(target) }
+        when Prism::SplatNode
+          multi_targets(node.expression)
+        when nil
+          []
+        else
+          [node]
+        end
       end
     end
   end

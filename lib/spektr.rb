@@ -92,6 +92,13 @@ module Spektr
       table = TTY::Table.new(summary, padding: [2, 2, 2, 2])
       puts table.render(:basic)
       puts "\n\n"
+      if json[:errors].any?
+        puts pastel.bold.yellow("Errors (these files or checks were skipped)\n")
+        json[:errors].each do |error|
+          puts "#{pastel.yellow(error[:path])} #{error[:check]} #{error[:error]}"
+        end
+        puts "\n"
+      end
       exit 1 if json[:advisories].any?
     else
       puts 'Unknown format'
