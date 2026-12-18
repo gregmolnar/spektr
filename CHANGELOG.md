@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.0
+
 * fix scanning gaps and scan more files
 * Rewrite user input tracking
 * Keep scanning when a file cannot be parsed or a check fails, and list those errors in the report
