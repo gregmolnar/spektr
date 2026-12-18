@@ -49,93 +49,74 @@ module Spektr
       @app.taint.tainted?(node, @target)
     end
 
-    # TODO: this doesn't work properly
+    # Whether node can carry a value loaded from the database. See Spektr::ModelTaint.
     def model_attribute?(node)
-      return false if node.nil?
-      model_names = @app.models.collect(&:name)
-      case node.type
-      when :call_node
-        return model_attribute?(node.receiver) if node.receiver
-        if node.arguments
-          node.arguments.arguments.each do |argument|
-            return true if model_attribute?(argument)
-          end
+      @app.model_taint.tainted?(node, @target)
+    end
+
+    # Where a value comes from with regards to strong parameters:
+    #
+    #   :unpermitted  `params`, `params[:post]`, `params.require(:post)`, ...
+    #   :permitted    the same after `permit`, `permit!` or `expect`
+    #   nil           not from params
+    #
+    # Local variables and helper methods without arguments (`post_params`) are
+    # followed to their value.
+    def params_state(node, depth = 0)
+      return if node.nil? || depth > 8
+
+      case node
+      when Prism::CallNode
+        if node.name == :params && node.receiver.nil?
+          :unpermitted
+        elsif node.receiver
+          state = params_state(node.receiver, depth + 1)
+          state && (%i[permit permit! expect].include?(node.name) ? :permitted : state)
+        elsif node.arguments.nil? && (definition = @target.find_method(node.name))
+          params_state(last_expression(definition.body), depth + 1)
         end
-      when :embedded_statements_node, :if_node, :else_node, :case_node, :embedded_variable_node
-        node.statements.body.each do |item|
-          return true if model_attribute? item
-        end
-      when :interpolated_string_node, :interpolated_x_string_node, :interpolated_symbol_node, :interpolated_regular_expression_node
-        node.parts.each do |part|
-          return true if model_attribute?(part)
-        end
-      when :keyword_hash_node, :hash_node
-        node.elements.each do |element|
-          return true if element.respond_to?(:key) && model_attribute?(element.key)
-          return true if model_attribute?(element.value)
-        end
-      when :array_node
-        node.elements.each do |element|
-          return true if model_attribute?(element)
-        end
-      # TODO: make this better. ivars can be overridden in the view as well and
-      # can be set in non controller targets too
-      when :_instance_variable_read_node
-        return false unless @target.respond_to?(:view_path)
-        actions = []
-        @app.controllers.each do |controller|
-          actions = actions.concat controller.actions.select { |action|
-            action.template == @target.view_path
-          }
-        end
-        actions.each do |action|
-          next unless action.body
-          action.body.each do |exp|
-            return true if exp.name == node.name && model_attribute?(exp)
-          end
-        end
-      when :local_variable_read_node
-        variable = @target.lvars.find do |n|
-          n.name == node.name
-        end
-        return if variable && variable.location.start_line == node.location.start_line
-        return model_attribute?(variable)
-      when :instance_variable_read_node
-        # TODO: handle helpers here too
-        if ["Spektr::Targets::Controller", "Spektr::Targets::View"].include?(@target.class.name)
-          actions = []
-          @app.controllers.each do |controller|
-            actions = actions.concat controller.actions.select { |action|
-              action.template == @target.view_path if @target.respond_to? :view_path
-            }
-          end
-          actions.each do |action|
-            next unless action.body
-            action.body.each do |exp|
-              next unless exp.respond_to?(:name) && node.respond_to?(:name)
-              return model_attribute?(exp.value) if exp.is_a?(Prism::InstanceVariableWriteNode) && exp.name == node.name
-            end
-          end
-        end
-      when :instance_variable_or_write, :local_variable_or_write_node
-        return model_attribute?(node.value)
-      when :instance_variable_write_node, :local_variable_write_node
-        return model_attribute? node.value
-      when :and_node, :or_node
-        return model_attribute?(node.left)
-        return model_attribute?(node.right)
-      when :splat_node
-        return model_attribute? node.expression
-      when :parentheses_node
-        node.body.body.each do |item|
-          return model_attribute? item
-        end
-      when :constant_read_node
-        return true if model_names.include? node.name.to_s
-      when :string_node, :symbol_node, :integer_node, :constant_path_node, :nil_node, :true_node, :false_node, :self_node, :global_variable_read_node
-        # do nothing
+      when Prism::LocalVariableReadNode
+        params_state(latest_assignment(node)&.value, depth + 1)
+      when Prism::ParenthesesNode, Prism::StatementsNode, Prism::BeginNode
+        params_state(last_expression(node), depth + 1)
+      end
+    end
+
+    # The value a local variable has at the read: its latest assignment in the
+    # same method.
+    def latest_assignment(read)
+      offset = read.location.start_offset
+      scope = @target.def_at(offset)
+      @target.lvar_writes.select do |write|
+        write.name == read.name && write.end_offset <= offset && @target.def_at(write.start_offset).equal?(scope)
+      end.max_by(&:start_offset)
+    end
+
+    # Resolves a local variable or helper method without arguments to the
+    # expression it holds; anything else is returned as is.
+    def resolve_value(node, depth = 0)
+      return node if depth > 8
+
+      case node
+      when Prism::LocalVariableReadNode
+        write = latest_assignment(node)
+        write&.value ? resolve_value(write.value, depth + 1) : node
+      when Prism::CallNode
+        definition = @target.find_method(node.name) if node.receiver.nil? && node.arguments.nil?
+        definition&.body ? resolve_value(last_expression(definition.body), depth + 1) : node
+      when Prism::ParenthesesNode
+        resolve_value(last_expression(node), depth + 1)
       else
-        Spektr.logger.debug "Unknown argument type #{node.type}"
+        node
+      end
+    end
+
+    def last_expression(node)
+      case node
+      when Prism::StatementsNode then last_expression(node.body.last)
+      when Prism::ParenthesesNode then last_expression(node.body)
+      when Prism::BeginNode then last_expression(node.statements)
+      else node
       end
     end
 

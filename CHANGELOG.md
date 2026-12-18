@@ -7,6 +7,11 @@
 * Keep scanning when a file cannot be parsed or a check fails, and list those errors in the report
 * Support HAML 6 templates
 * Fix crashes in the XSS and SQL injection checks on calls without arguments
+* Rewrite model attribute detection for XSS on top of the taint tracking; treat `to_json` and escaping helpers as safe
+* SQL injection: check `joins`, ignore hash, `["sql ?", value]` and permitted params conditions
+* Mass assignment: only report params that were not permitted
+* Deserialization: check `YAML.load`, `YAML.unsafe_load` and `Psych`
+* Fix crashes in the JSON encoding and JSON entity escape checks
 
 ## 1.0.2
 

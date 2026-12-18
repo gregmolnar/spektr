@@ -11,7 +11,7 @@ class MassAssignmentTest < Minitest::Test
     @app.models << model
   end
 
-  def _test_it_fails_with_params_assignment
+  def test_it_fails_with_params_assignment
     code = <<-CODE
       class BlogController
         def create
@@ -44,7 +44,7 @@ class MassAssignmentTest < Minitest::Test
     assert_equal 0, @app.warnings.size
   end
 
-  def _test_it_fails_with_permit_bang
+  def test_it_fails_with_permit_bang
     code = <<-CODE
       class BlogController
         def create
@@ -56,5 +56,54 @@ class MassAssignmentTest < Minitest::Test
     check = Spektr::Checks::MassAssignment.new(@app, controller)
     check.run
     assert_equal 1, @app.warnings.size
+  end
+
+  def test_unpermitted_params_through_variables_helpers_and_splats
+    code = <<~CODE
+      class BlogController
+        def create
+          attributes = params.require(:post)
+          Post.new(attributes)
+          Post.create(raw_params.except(:id))
+          Post.new(**params[:post], user: current_user)
+        end
+
+        private
+
+        def raw_params
+          params[:post]
+        end
+      end
+    CODE
+    assert_equal [4, 5, 6], warning_lines(code)
+  end
+
+  def test_explicit_attributes_and_non_params_arguments_are_fine
+    code = <<~CODE
+      class BlogController
+        def create
+          Post.new(title: params[:title], user: current_user)
+          Post.new({ title: params[:title] })
+          Post.new(request.user_agent)
+          Post.create(post_params.merge(user: current_user))
+          Post.new(params.expect(post: [:title]))
+        end
+
+        private
+
+        def post_params
+          params.require(:post).permit(:title, :body)
+        end
+      end
+    CODE
+    assert_equal [], warning_lines(code)
+  end
+
+  private
+
+  def warning_lines(code)
+    controller = Spektr::Targets::Controller.new("blog_controller.rb", code)
+    Spektr::Checks::MassAssignment.new(@app, controller).run
+    @app.warnings.map { |warning| warning.location.start_line }.sort
   end
 end

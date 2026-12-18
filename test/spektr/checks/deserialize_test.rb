@@ -36,6 +36,35 @@ class DeserializeTest < Minitest::Test
     assert_equal 4, app.warnings.size
   end
 
+  def test_with_yaml_load
+    code = <<-CODE
+      class ApplicationController
+        def index
+          YAML.load(params[:data])
+          YAML.unsafe_load(params[:data])
+          Psych.unsafe_load(params[:data])
+          YAML.safe_load(params[:data])
+          YAML.load(File.read("config.yml"))
+        end
+      end
+    CODE
+    app = run_check(code)
+    assert_equal [3, 4, 5], app.warnings.map { |warning| warning.location.start_line }.sort
+  end
+
+  def test_yaml_load_is_medium_confidence_with_psych_4
+    app = Spektr::App.new(checks: [Spektr::Checks::Deserialize])
+    app.ruby_version = "3.3.0"
+    controller = Spektr::Targets::Controller.new("application_controller.rb", "YAML.load(params[:data])")
+    Spektr::Checks::Deserialize.new(app, controller).run
+    assert_equal [:medium], app.warnings.map(&:confidence)
+
+    app.ruby_version = "3.0.6"
+    app.warnings.clear
+    Spektr::Checks::Deserialize.new(app, controller).run
+    assert_equal [:high], app.warnings.map(&:confidence)
+  end
+
   def test_with_marshal
     code = <<-CODE
       class ApplicationController

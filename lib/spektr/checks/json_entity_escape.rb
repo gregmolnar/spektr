@@ -18,15 +18,18 @@ module Spektr
           warn! @app.production_config.path, self, nil, "HTML entities in JSON are not escaped by default"
         end
 
-        if @target.find_calls(:escape_html_entities_in_json=, 'ActiveSupport'.to_sym).any?
-          warn! @target, self, calls.first.location, "HTML entities in JSON are not escaped by default"
+        @target.find_calls(:escape_html_entities_in_json=, :ActiveSupport).each do |call|
+          warn! @target, self, call.location, "HTML entities in JSON are not escaped by default" if disables?(call)
         end
-        calls = @target.find_calls(:escape_html_entities_in_json=, 'JSON::Encoding'.to_sym)
-        calls.each do |call|
-          if full_receiver(call) == 'ActiveSupport.JSON.Encoding'
-            warn! @target, self, calls.first.location, "HTML entities in JSON are not escaped by default"
+        @target.find_calls(:escape_html_entities_in_json=, :'JSON::Encoding').each do |call|
+          if full_receiver(call) == 'ActiveSupport.JSON.Encoding' && disables?(call)
+            warn! @target, self, call.location, "HTML entities in JSON are not escaped by default"
           end
         end
+      end
+
+      def disables?(call)
+        call.arguments&.arguments&.first.is_a?(Prism::FalseNode)
       end
     end
   end

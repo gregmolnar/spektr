@@ -21,11 +21,23 @@ module Spektr
         check_method(:load, :CSV)
       end
 
-      # TODO: handle safe yaml
       def check_yaml
-        [:load_documents, :load_stream, :parse_documents, :parse_stream].each do |method|
-          check_method(method, :YAML)
+        %i[YAML Psych].each do |receiver|
+          %i[load_documents load_stream parse_documents parse_stream unsafe_load].each do |method|
+            check_method(method, receiver)
+          end
+          # Psych 4 (Ruby 3.1+) made `load` safe by default, earlier versions
+          # instantiate arbitrary objects.
+          check_method(:load, receiver, safe_yaml_load? ? :medium : :high)
         end
+      end
+
+      def safe_yaml_load?
+        psych = @app.gem_specs&.find { |spec| spec.name == "psych" }
+        return psych.version >= Gem::Version.new("4.0") if psych
+
+        version = @app.ruby_version.to_s[/\d+\.\d+(\.\d+)?/]
+        version && Gem::Version.new(version) >= Gem::Version.new("3.1")
       end
 
       def check_marshal
@@ -45,11 +57,11 @@ module Spektr
         end
       end
 
-      def check_method(method, receiver)
+      def check_method(method, receiver, confidence = :high)
         calls = @target.find_calls(method, receiver)
         calls.each do |call|
-          if user_input?(call.arguments.arguments.first)
-            warn! @target, self, call.location, "#{receiver}.#{method} is called with user supplied value"
+          if user_input?(call.arguments&.arguments&.first)
+            warn! @target, self, call.location, "#{receiver}.#{method} is called with user supplied value", confidence
           end
         end
       end

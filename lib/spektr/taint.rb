@@ -137,8 +137,13 @@ module Spektr
       end
     end
 
+    # Whether the call itself produces tainted data.
+    def source_call?(node, _target)
+      SOURCES.include?(node.name)
+    end
+
     def call_tainted?(node, target)
-      return true if SOURCES.include?(node.name)
+      return true if source_call?(node, target)
       return false if safe_call?(node)
       return true if tainted?(node.receiver, target)
       return true if arguments_propagate?(node) && tainted?(node.arguments, target)

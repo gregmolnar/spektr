@@ -27,4 +27,15 @@ class JsonEntityEscapeTest < Minitest::Test
     check.run
     assert_equal 1, app.warnings.size
   end
+
+  def test_it_reports_disabling_through_active_support
+    code = <<~CODE
+      ActiveSupport.escape_html_entities_in_json = false
+      ActiveSupport.escape_html_entities_in_json = true
+    CODE
+    app = Spektr::App.new(checks: [Spektr::Checks::JsonEntityEscape])
+    config = Spektr::Targets::Base.new("html_entities.rb", code)
+    Spektr::Checks::JsonEntityEscape.new(app, config).run
+    assert_equal [1], app.warnings.map { |warning| warning.location.start_line }
+  end
 end

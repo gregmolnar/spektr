@@ -12,7 +12,8 @@ module Spektr
         # TODO: write a test for this
         return unless super
         if app_version_between?("4.1.0", "4.1.10") || app_version_between?("4.2.0", "4.2.1")
-          if calls = @target.find_calls(:to_json).any? || calls = @target.find_calls(:encode).any?
+          calls = @target.find_calls(:to_json) + @target.find_calls(:encode)
+          if calls.any?
             warn! @target, self, calls.first.location, "Cross-Site Scripting CVE_2015_3226"
           else
             warn! "root", self, nil, "Cross-Site Scripting CVE_2015_3226"

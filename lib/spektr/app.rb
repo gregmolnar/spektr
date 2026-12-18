@@ -1,7 +1,7 @@
 module Spektr
   class App
     attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors, :rails_version,
-                  :production_config, :gem_specs, :ruby_version
+                  :production_config, :gem_specs, :ruby_version, :json_escapes_html
 
     def initialize(checks:, ignore: [], root: './')
       @root = root
@@ -63,6 +63,10 @@ module Spektr
 
     def taint
       @taint ||= Taint.new(self)
+    end
+
+    def model_taint
+      @model_taint ||= ModelTaint.new(self)
     end
 
     def targets
