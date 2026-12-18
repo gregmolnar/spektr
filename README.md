@@ -36,6 +36,28 @@ spektr path/to/app
 
 To see the available options, you can run `spektr --help`.
 
+### Options
+
+- `--output_format FORMAT` — Output format: `terminal` (default), `json`, or `sarif` (SARIF 2.1.0 for GitHub Code Scanning).
+- `--min-confidence LEVEL` — Minimum confidence level to report: `low` (default), `medium`, or `high`.
+- `--check NAME` — Run a single check by class name (e.g. `--check Sqli`).
+- `--ignore FINGERPRINTS` — Comma-separated list of fingerprints to ignore.
+- `-d`, `--debug` — Output debug logs to STDOUT.
+
+### Exit codes
+
+- `0` — Scan completed with no findings meeting `--min-confidence`.
+- `1` — One or more findings were reported.
+- `2` — Invalid CLI arguments or unknown output format.
+
+### GitHub Code Scanning (SARIF)
+
+```bash
+spektr --output_format sarif > spektr.sarif
+```
+
+The generated SARIF 2.1.0 file can be uploaded directly with `github/codeql-action/upload-sarif`.
+
 To ignore findings from the command line, use the `--ignore` flag with a comma-separated list of fingerprints from the report.
 
 Findings can also be ignored in source code by placing `# spektr:ignore`, followed by one or more comma-separated check names, on the line immediately above them:
@@ -51,6 +73,71 @@ eval(send(params[:method]))
 ```
 
 The directive only applies to the named checks on the next line; a directive without a check name has no effect. Keeping a reason after `--` is recommended.
+
+## Checks
+
+### Injection & Code Execution
+
+| Check | Description |
+| --- | --- |
+| `Sqli` | SQL injection in ActiveRecord queries, `Arel.sql`, and raw connection methods |
+| `DynamicFinders` | SQL injection via unsafe `find_by_*` dynamic finders |
+| `CommandInjection` | OS command injection in `system`, `exec`, backticks, `IO.popen`, `Open3`, etc. |
+| `Evaluation` | Arbitrary code execution via `eval`, `instance_eval`, `class_eval`, `module_eval` |
+| `Send` | Dynamic method dispatch with user input (`send`, `public_send`, `__send__`) |
+| `UnsafeReflection` | User-controlled `constantize`, `safe_constantize`, `const_get`, or `method` |
+| `TemplateInjection` | Server-side template injection via `ERB.new`, `Haml`, `Slim`, or inline `render` |
+| `Deserialize` | Unsafe deserialization via `Marshal`, `YAML`/`Psych`, `Oj`, or `CSV` |
+
+### Cross-Site Scripting & Redirects
+
+| Check | Description |
+| --- | --- |
+| `Xss` | Unescaped user input or model attributes in views (`raw`, `html_safe`) |
+| `ContentTagXss` | Unescaped values or attributes in `content_tag` / `tag` |
+| `LinkToHref` | Unsafe `href` values in `link_to` (e.g. `javascript:` URLs) |
+| `Redirect` | Open redirects via user-controlled `redirect_to` |
+| `JsonEntityEscape` | Disabled HTML entity escaping in JSON output |
+| `JsonEncoding` | Rails JSON encoding XSS vulnerability (CVE-2015-3226) |
+| `I18nXss` | Rails I18n XSS vulnerability (CVE-2013-4491) |
+
+### File Access & Rendering
+
+| Check | Description |
+| --- | --- |
+| `FileAccess` | Path traversal in file operations (`File.read`, `File.open`, `IO.read`, etc.) |
+| `SendFile` | Path traversal in `send_file` |
+| `Render` | Dynamic template paths in `render` |
+| `FileDisclosure` | Static file existence disclosure in older Rails versions |
+
+### Mass Assignment & Authorization
+
+| Check | Description |
+| --- | --- |
+| `MassAssignment` | Unpermitted `params` or `permit!` passed to model creation/updates |
+| `PermitAttributes` | Dangerous or privilege-granting attributes permitted via strong parameters (`admin`, `role`, `account_id`, etc.) |
+| `CreateWith` | Strong parameters bypass in `create_with` (CVE-2014-3514) |
+| `CsrfSetting` | Controllers disabling `protect_from_forgery` / `skip_forgery_protection` |
+| `DefaultRoutes` | Dangerous wildcard/default routes |
+| `FilterSkipping` | Default routes filter skipping (CVE-2011-2929) |
+
+### Configuration & Dependencies
+
+| Check | Description |
+| --- | --- |
+| `SslVerification` | Disabled TLS/SSL certificate verification (`OpenSSL::SSL::VERIFY_NONE`, `ssl_verify: false`, etc.) |
+| `ForceSsl` | `config.force_ssl` disabled or missing in production |
+| `SessionSettings` | Insecure session cookie settings (`httponly: false`, `secure: false`, `same_site: :none`, disabled `cookies_same_site_protection`) |
+| `CookieSerialization` | Marshal cookie serialization strategy |
+| `DetailedExceptions` | Detailed exception pages enabled in production |
+| `BasicAuth` | Hardcoded HTTP Basic Authentication passwords |
+| `ValidationRegex` | `validates format:` / `validates_format_of` regexes using `^`/`$` instead of `\A`/`\z` |
+| `EndOfLife` | End-of-life Rails and Ruby versions |
+| `BasicAuthTiming` | Basic auth timing attack (CVE-2015-7576) |
+| `Csrf` | CSRF token forgery vulnerability (CVE-2020-8166) |
+| `DigestDos` | Digest authentication DoS (CVE-2012-3424) |
+| `HeaderDos` | HTTP MIME type header DoS (CVE-2013-6414) |
+| `JsonParsing` | Unsafe JSON parsing vulnerabilities (CVE-2013-0333) |
 
 ### Railsgoat Example output
 

@@ -80,6 +80,28 @@ class AppTest < Minitest::Test
     end
   end
 
+  def test_report_includes_confidence_and_type_and_filters_by_min_confidence
+    Dir.mktmpdir do |root|
+      write(root, "app/controllers/posts_controller.rb", <<~CODE)
+        class PostsController < ApplicationController
+          def create
+            params.require(:post).permit(:admin, :account_id)
+          end
+        end
+      CODE
+
+      app = Spektr::App.new(checks: [Spektr::Checks::PermitAttributes], root: root).load.scan!
+      report = app.report
+      assert_equal 2, report[:advisories].size
+      assert_equal %w[high medium], report[:advisories].map { |a| a[:confidence] }.sort
+      assert_equal ["Mass Assignment", "Mass Assignment"], report[:advisories].map { |a| a[:type] }
+
+      high_only = Spektr::App.new(checks: [Spektr::Checks::PermitAttributes], root: root, min_confidence: :high).load.scan!
+      assert_equal 1, high_only.report[:advisories].size
+      assert_equal "high", high_only.report[:advisories].first[:confidence]
+    end
+  end
+
   private
 
   def write(root, path, content)

@@ -28,6 +28,9 @@
 * link_to href: report model attributes (`link_to "Site", @user.website`) with medium confidence; model methods returning fixed URLs are safe
 * New configuration checks: disabled SSL verification, `force_ssl` off in production, insecure session cookie settings, `validates format:` regexes using `^`/`$` instead of `\A`/`\z`, and end-of-life Rails and Ruby versions
 * Detect the Ruby version from `.ruby-version`, `Gemfile.lock`, or `.tool-versions` instead of defaulting to 2.7.1 when unknown
+* Include `confidence` and warning `type` in JSON and terminal reports
+* Add `--min-confidence` CLI flag (`low`, `medium`, `high`) and consistent CI exit codes (`0` clean, `1` findings, `2` invalid usage)
+* Add SARIF 2.1.0 output (`--output_format sarif`) for GitHub Code Scanning
 
 ## 1.0.2
 

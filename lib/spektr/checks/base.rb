@@ -1,6 +1,6 @@
 module Spektr
   class Checks::Base
-    attr_accessor :name
+    attr_accessor :name, :type
 
     def initialize(app, target)
       @app = app

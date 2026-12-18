@@ -1,10 +1,12 @@
 module Spektr
   class App
+    CONFIDENCE_LEVELS = { low: 0, medium: 1, high: 2 }.freeze
+
     attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors,
-                  :production_config, :json_escapes_html, :open_redirects_raise
+                  :production_config, :json_escapes_html, :open_redirects_raise, :min_confidence
     attr_writer :rails_version, :gem_specs, :ruby_version
 
-    def initialize(checks:, ignore: [], root: './')
+    def initialize(checks:, ignore: [], root: './', min_confidence: :low)
       @root = root
       @checks = checks
       @controllers = []
@@ -22,6 +24,7 @@ module Spektr
         advisories: []
       }
       @ignore = ignore
+      @min_confidence = normalize_confidence(min_confidence)
     end
 
     def load
@@ -83,21 +86,32 @@ module Spektr
     end
 
     def report
-      @json_output[:app][:rails_version] = @rails_version
-      @json_output[:app][:initializers] = @initializers.size
-      @json_output[:app][:controllers] = @controllers.size
-      @json_output[:app][:models] = @models.size
-      @json_output[:app][:views] = @views.size
-      @json_output[:app][:routes] = @routes.size
-      @json_output[:app][:lib_files] = @lib_files.size
-      @json_output[:app][:app_files] = @app_files.size
-      @json_output[:app][:config_files] = @config_files.size
+      @json_output = {
+        app: {
+          rails_version: rails_version&.to_s,
+          ruby_version: ruby_version,
+          initializers: @initializers.size,
+          controllers: @controllers.size,
+          models: @models.size,
+          views: @views.size,
+          routes: @routes.size,
+          lib_files: @lib_files.size,
+          app_files: @app_files.size,
+          config_files: @config_files.size
+        },
+        advisories: []
+      }
+
+      min_level = CONFIDENCE_LEVELS.fetch(normalize_confidence(@min_confidence), 0)
 
       @warnings.each do |warning|
         next if @ignore.include?(warning.fingerprint)
+        next if CONFIDENCE_LEVELS.fetch(normalize_confidence(warning.confidence), 0) < min_level
 
         @json_output[:advisories] << {
           name: warning.check.name,
+          type: warning.check.type,
+          confidence: normalize_confidence(warning.confidence).to_s,
           description: warning.message,
           path: warning.path,
           location: warning.location&.start_line,
@@ -223,6 +237,11 @@ module Spektr
     end
 
     private
+
+    def normalize_confidence(value)
+      sym = value.to_s.downcase.to_sym
+      CONFIDENCE_LEVELS.key?(sym) ? sym : :low
+    end
 
     def detect_ruby_version
       version_file = File.join(@root, '.ruby-version')

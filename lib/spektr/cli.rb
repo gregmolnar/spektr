@@ -16,8 +16,16 @@ module Spektr
 
     flag :output_format do
       long '--output_format string'
-      desc 'output format terminal or json'
+      desc 'output format: terminal, json, or sarif'
       default 'terminal'
+      permit %w[terminal json sarif]
+    end
+
+    flag :min_confidence do
+      long '--min-confidence string'
+      desc 'minimum confidence level to report: low, medium, or high'
+      default 'low'
+      permit %w[low medium high]
     end
 
     flag :check do
@@ -45,15 +53,29 @@ module Spektr
     def scan
       if params[:help]
         print help
-        exit
+        exit 0
+      elsif !params.valid?
+        warn params.errors.summary
+        exit 2
       else
         ignore = params[:ignore] ? params[:ignore].split(',') : []
-        report = Spektr.run(params[:root], params[:output_format], params[:debug], params[:check], ignore)
+        report = Spektr.run(
+          params[:root],
+          params[:output_format],
+          params[:debug],
+          params[:check],
+          ignore,
+          params[:min_confidence]
+        )
+        exit 2 unless report
+
         case params[:output_format]
         when 'json'
-          puts JSON.pretty_generate report
-          exit 1 if report[:advisories].any?
+          puts JSON.pretty_generate(report)
+        when 'sarif'
+          puts JSON.pretty_generate(Spektr::Sarif.generate(report))
         end
+        exit 1 if report[:advisories].any?
       end
     end
   end

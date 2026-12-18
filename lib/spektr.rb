@@ -18,7 +18,7 @@ loader.setup
 module Spektr
   class Error < StandardError; end
 
-  def self.run(root = nil, output_format = 'terminal', debug = false, checks = nil, ignore = [])
+  def self.run(root = nil, output_format = 'terminal', debug = false, checks = nil, ignore = [], min_confidence = :low)
     pastel = Pastel.new
     @output_format = output_format
     start_spinner('Initializing')
@@ -31,7 +31,7 @@ module Spektr
                  end
     checks = Checks.load(checks)
     root = './' if root.nil?
-    @app = App.new(checks: checks, root: root, ignore: ignore)
+    @app = App.new(checks: checks, root: root, ignore: ignore, min_confidence: min_confidence)
     stop_spinner
     if terminal?
       puts "\n"
@@ -46,6 +46,7 @@ module Spektr
     stop_spinner
     table = TTY::Table.new([
                              ['Rails version', @app.rails_version],
+                             ['Ruby version', @app.ruby_version],
                              ['Initializers', @app.initializers.size],
                              ['Controllers', @app.controllers.size],
                              ['Models', @app.models.size],
@@ -63,17 +64,24 @@ module Spektr
     start_spinner('Scanning files')
     @app.scan!
     stop_spinner
-    puts "\n"
+    puts "\n" if terminal?
     json = @app.report
 
     case output_format
-    when 'json'
+    when 'json', 'sarif'
       json
     when 'terminal'
       puts pastel.bold("Advisories\n")
 
       json[:advisories].each do |advisory|
+        confidence = case advisory[:confidence]
+                     when 'high' then pastel.red(advisory[:confidence])
+                     when 'medium' then pastel.yellow(advisory[:confidence])
+                     else pastel.cyan(advisory[:confidence])
+                     end
         puts "#{pastel.green('Name:')} #{advisory[:name]}\n"
+        puts "#{pastel.green('Type:')} #{advisory[:type]}\n"
+        puts "#{pastel.green('Confidence:')} #{confidence}\n"
         puts "#{pastel.green('Check:')} #{advisory[:check]}\n"
         puts "#{pastel.green('Description:')} #{advisory[:description]}\n"
         puts "#{pastel.green('Path:')} #{advisory[:path]}\n"
@@ -100,9 +108,10 @@ module Spektr
         end
         puts "\n"
       end
-      exit 1 if json[:advisories].any?
+      json
     else
-      puts 'Unknown format'
+      warn "Unknown output format: #{output_format}"
+      nil
     end
   end
 

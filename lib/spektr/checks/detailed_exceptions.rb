@@ -1,11 +1,6 @@
 module Spektr
   class Checks
     class DetailedExceptions < Base
-
-      def name
-
-      end
-
       def initialize(app, target)
         super
         @name = "Information Disclosure"
