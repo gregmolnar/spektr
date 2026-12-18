@@ -31,6 +31,7 @@
 * Include `confidence` and warning `type` in JSON and terminal reports
 * Add `--min-confidence` CLI flag (`low`, `medium`, `high`) and consistent CI exit codes (`0` clean, `1` findings, `2` invalid usage)
 * Add SARIF 2.1.0 output (`--output_format sarif`) for GitHub Code Scanning
+* New check: `Ruby2Shell` (CVE-2026-132825) for vulnerable Ruby versions
 
 ## 1.0.2
 

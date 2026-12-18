@@ -133,6 +133,7 @@ The directive only applies to the named checks on the next line; a directive wit
 | `BasicAuth` | Hardcoded HTTP Basic Authentication passwords |
 | `ValidationRegex` | `validates format:` / `validates_format_of` regexes using `^`/`$` instead of `\A`/`\z` |
 | `EndOfLife` | End-of-life Rails and Ruby versions |
+| `Ruby2Shell` | Ruby remote code execution vulnerability (CVE-2026-132825) |
 | `BasicAuthTiming` | Basic auth timing attack (CVE-2015-7576) |
 | `Csrf` | CSRF token forgery vulnerability (CVE-2020-8166) |
 | `DigestDos` | Digest authentication DoS (CVE-2012-3424) |
