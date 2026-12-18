@@ -50,7 +50,9 @@ module Spektr
                              ['Models', @app.models.size],
                              ['Views', @app.views.size],
                              ['Routes', @app.routes.size],
-                             ['Lib files', @app.lib_files.size]
+                             ['Lib files', @app.lib_files.size],
+                             ['Other app files', @app.app_files.size],
+                             ['Config files', @app.config_files.size]
                            ])
     if terminal?
       puts "\n"

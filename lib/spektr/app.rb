@@ -1,6 +1,6 @@
 module Spektr
   class App
-    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :routes, :warnings, :rails_version,
+    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :rails_version,
                   :production_config, :gem_specs, :ruby_version
 
     def initialize(checks:, ignore: [], root: './')
@@ -8,6 +8,12 @@ module Spektr
       @checks = checks
       @controllers = []
       @models = []
+      @views = []
+      @initializers = []
+      @routes = []
+      @lib_files = []
+      @app_files = []
+      @config_files = []
       @warnings = []
       @json_output = {
         app: {},
@@ -50,50 +56,32 @@ module Spektr
         loaded_files << path
         Targets::Routes.new(path, File.read(path, encoding: 'utf-8'))
       end.reject(&:nil?)
+      loaded_files << config_path
       # TODO: load non-app lib too
-      @lib_files = find_files('lib').map do |path|
-        next if loaded_files.include?(path)
-        Targets::Base.new(path, File.read(path, encoding: 'utf-8'))
-      end.reject(&:nil?)
+      @lib_files = load_remaining(find_files('lib'), loaded_files)
+      # Everything else under app/ (helpers, jobs, mailers, channels, services, components, ...)
+      @app_files = load_remaining(find_files('app'), loaded_files)
+      # Top-level config files such as application.rb. Development and test
+      # environment configs are skipped on purpose: they legitimately enable
+      # settings (e.g. detailed exceptions) that would be findings in production.
+      @config_files = load_remaining(config_file_paths, loaded_files)
       self
     end
 
     def scan!
       @checks.each do |check|
-        if @controllers
-          @controllers.each do |controller|
-            check.new(self, controller).run
-          end
+        targets.each do |target|
+          check.new(self, target).run
         end
-        if @views
-          @views.each do |view|
-            check.new(self, view).run
-          end
-        end
-        if @models
-          @models.each do |view|
-            check.new(self, view).run
-          end
-        end
-        if @routes
-          @routes.each do |view|
-            check.new(self, view).run
-          end
-        end
-        if @initializers
-          @initializers.each do |i|
-            check.new(self, i).run
-          end
-        end
-        if @lib_files
-          @lib_files.each do |i|
-            check.new(self, i).run
-          end
-        end
-
-        check.new(self, @production_config).run if @production_config
       end
       self
+    end
+
+    def targets
+      [
+        *@controllers, *@views, *@models, *@routes, *@initializers,
+        *@lib_files, *@app_files, *@config_files, @production_config
+      ].compact
     end
 
     def report
@@ -104,6 +92,8 @@ module Spektr
       @json_output[:app][:views] = @views.size
       @json_output[:app][:routes] = @routes.size
       @json_output[:app][:lib_files] = @lib_files.size
+      @json_output[:app][:app_files] = @app_files.size
+      @json_output[:app][:config_files] = @config_files.size
 
       @warnings.each do |warning|
         next if @ignore.include?(warning.fingerprint)
@@ -144,6 +134,17 @@ module Spektr
 
     def view_paths
       @view_paths ||= find_files('app', "{#{%w[html.erb html.haml rhtml js.erb html.slim].join(',')}}")
+    end
+
+    def config_file_paths
+      Dir.glob(File.join(@root, 'config', '*.rb'))
+    end
+
+    def load_remaining(paths, loaded_files)
+      paths.reject { |path| loaded_files.include?(path) }.map do |path|
+        loaded_files << path
+        Targets::Base.new(path, File.read(path, encoding: 'utf-8'))
+      end
     end
 
     def find_files(path, extensions = 'rb')

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* fix scanning gaps and scan more files
+
 ## 1.0.2
 
 * Remove an accidental `byebug` require that caused scans to fail when development dependencies were not installed
