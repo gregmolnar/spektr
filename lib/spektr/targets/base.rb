@@ -27,7 +27,7 @@ module Spektr
         Spektr.logger.debug "loading #{path}"
         @path = path
         @source_lines = content.lines
-        @ast = Prism.parse(source(content))
+        @ast = Prism.parse(source(content), version: "latest")
         return unless @ast
         @name = ""
         @parent = ""

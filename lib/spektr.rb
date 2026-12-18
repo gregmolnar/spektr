@@ -110,7 +110,7 @@ module Spektr
       end
       json
     else
-      warn "Unknown output format: #{output_format}"
+      $stderr.puts "Unknown output format: #{output_format}"
       nil
     end
   end

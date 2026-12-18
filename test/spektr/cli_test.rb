@@ -46,7 +46,7 @@ class CliTest < Minitest::Test
   def test_invalid_min_confidence_exits_with_code_2
     _stdout, stderr, status = Open3.capture3("ruby", BIN, "--min-confidence", "bogus")
     assert_equal 2, status.exitstatus
-    refute_empty stderr
+    assert_includes stderr, "bogus"
   end
 
   private

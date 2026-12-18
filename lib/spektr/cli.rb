@@ -55,7 +55,7 @@ module Spektr
         print help
         exit 0
       elsif !params.valid?
-        warn params.errors.summary
+        $stderr.puts params.errors.summary
         exit 2
       else
         ignore = params[:ignore] ? params[:ignore].split(',') : []
