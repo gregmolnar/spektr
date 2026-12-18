@@ -84,12 +84,131 @@ module Spektr
 
     # The value a local variable has at the read: its latest assignment in the
     # same method.
-    def latest_assignment(read)
+    def latest_assignment(read, target = @target)
       offset = read.location.start_offset
-      scope = @target.def_at(offset)
-      @target.lvar_writes.select do |write|
-        write.name == read.name && write.end_offset <= offset && @target.def_at(write.start_offset).equal?(scope)
+      scope = target.def_at(offset)
+      target.lvar_writes.select do |write|
+        write.name == read.name && write.end_offset <= offset && target.def_at(write.start_offset).equal?(scope)
       end.max_by(&:start_offset)
+    end
+
+    # Methods returning a single record when called on a model or relation.
+    RECORD_LOOKUPS = %i[
+      find find_by find_by! find_sole_by first first! last last! take take! sole
+      find_or_create_by find_or_create_by! find_or_initialize_by create_or_find_by create_or_find_by!
+      new create create! build
+    ].freeze
+
+    # Whether node is a record of the app's models, a relation of them or a
+    # polymorphic array (`[:admin, @post]`), all of which `url_for` turns into
+    # a route. Variables are followed to their assignments; names of models and
+    # associations (`@post`, `comment.author`) are used when there are none.
+    def record?(node, target = @target, depth = 0)
+      return false if node.nil? || depth > 6
+
+      index = @app.model_index
+      case node
+      when Prism::CallNode
+        record_call?(node, target, depth)
+      when Prism::InstanceVariableReadNode
+        writes = @app.taint.ivar_assignments(node, target)
+        return index.record_name?(node.name) if writes.empty?
+
+        writes.all? { |write, write_target| record?(write.value, write_target, depth + 1) }
+      when Prism::LocalVariableReadNode
+        if (write = latest_assignment(node, target))
+          record?(write.value, target, depth + 1)
+        elsif (call = yielding_call(node, target))&.receiver
+          # each/map over records yields records
+          index.record_name?(node.name) || record?(call.receiver, target, depth + 1)
+        else
+          index.record_name?(node.name)
+        end
+      when Prism::ConstantReadNode, Prism::ConstantPathNode
+        index.model_constant?(node.slice)
+      when Prism::ArrayNode
+        node.elements.any? && node.elements.all? do |element|
+          element.is_a?(Prism::SymbolNode) || record?(element, target, depth + 1)
+        end
+      when Prism::ParenthesesNode, Prism::StatementsNode
+        record?(last_expression(node), target, depth + 1)
+      when Prism::IfNode
+        record?(node.statements, target, depth + 1) && record?(node.subsequent&.statements, target, depth + 1)
+      when Prism::OrNode
+        record?(node.left, target, depth + 1) && record?(node.right, target, depth + 1)
+      when Prism::BeginNode
+        # begin ... rescue: every way out returns a record (or nothing)
+        rescues = []
+        clause = node.rescue_clause
+        while clause
+          rescues << clause.statements
+          clause = clause.subsequent
+        end
+        record?(node.statements, target, depth + 1) &&
+          rescues.compact.all? { |statements| last_expression(statements).is_a?(Prism::NilNode) || record?(statements, target, depth + 1) }
+      else
+        false
+      end
+    end
+
+    # ActiveRecord finders called with arguments and without a block
+    # (Enumerable#find takes a block) return a record whatever the receiver is.
+    FINDERS = %i[find find_by find_by! find_sole_by].freeze
+
+    def finder?(node)
+      node.arguments && !node.block && (FINDERS.include?(node.name) || node.name.to_s.start_with?('find_by_'))
+    end
+
+    def lookup?(name)
+      RECORD_LOOKUPS.include?(name) || Taint::QUERY_METHODS.include?(name) || name.to_s.start_with?('find_by_')
+    end
+
+    # A call chain starting at a model class: Post.friendly, Post.where(...).order(...)
+    def model_rooted?(node)
+      node = node.receiver while node.is_a?(Prism::CallNode) && node.receiver
+      (node.is_a?(Prism::ConstantReadNode) || node.is_a?(Prism::ConstantPathNode)) && @app.model_index.model_constant?(node.slice)
+    end
+
+    # The call whose block declares the local variable read by node as a parameter.
+    def yielding_call(node, target)
+      target.blocks_at(node.location.start_offset).each do |call, block|
+        parameters = block.parameters
+        names = if parameters.is_a?(Prism::BlockParametersNode) && parameters.parameters
+                  parameters.parameters.requireds.filter_map { |parameter| parameter.respond_to?(:name) && parameter.name }
+                elsif parameters.is_a?(Prism::ItParametersNode)
+                  [:it]
+                else
+                  []
+                end
+        return call if names.include?(node.name)
+      end
+      nil
+    end
+
+    def record_call?(node, target, depth)
+      index = @app.model_index
+      receiver = node.receiver
+      if receiver.nil?
+        return record?(node.arguments.arguments.first, target, depth + 1) if node.name == :url_for && node.arguments
+        return false if node.arguments
+
+        locals = target.is_a?(Targets::View) ? @app.render_graph.locals(target, node.name) : []
+        return locals.all? { |local| record?(local.value, local.target, depth + 1) } if locals.any?
+
+        definition = target.find_method(node.name)
+        return record?(last_expression(definition.body), target, depth + 1) if definition&.body
+
+        index.record_name?(node.name)
+      elsif finder?(node)
+        # klass.find(id), params[:type].constantize.find_by(slug: ...)
+        true
+      elsif lookup?(node.name)
+        # Post.friendly.find(...), post.comments.first
+        model_rooted?(receiver) || record?(receiver, target, depth + 1)
+      else
+        # post.author, post.comments, post.cover_image
+        node.arguments.nil? && index.association_names.include?(node.name.to_s)
+      end
     end
 
     # Resolves a local variable or helper method without arguments to the

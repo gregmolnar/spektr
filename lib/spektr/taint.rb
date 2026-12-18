@@ -77,6 +77,12 @@ module Spektr
       end
     end
 
+    # Assignments ([write, target] pairs) to the instance variable read by node
+    # that the code in target can see.
+    def ivar_assignments(node, target)
+      ivar_writes(node.name, node.location.start_offset, target)
+    end
+
     private
 
     def evaluate(node, target)
