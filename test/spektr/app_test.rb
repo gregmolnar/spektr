@@ -29,6 +29,20 @@ class AppTest < Minitest::Test
     assert_equal paths.uniq, paths
   end
 
+  def test_it_loads_variant_and_turbo_stream_templates
+    Dir.mktmpdir do |root|
+      %w[
+        app/views/posts/show.html.erb app/views/posts/show.html+phone.erb app/views/posts/create.turbo_stream.erb
+        app/views/posts/index.html.haml app/views/posts/edit.html+tablet.slim app/views/posts/new.js.erb
+        app/views/posts/show.text.erb app/views/posts/show.json.jbuilder
+      ].each { |path| write(root, path, "") }
+      app = Spektr::App.new(checks: [], root: root)
+      loaded = app.view_paths.map { |path| path.delete_prefix("#{root}/app/views/") }.sort
+      assert_equal %w[posts/create.turbo_stream.erb posts/edit.html+tablet.slim posts/index.html.haml posts/new.js.erb
+                      posts/show.html+phone.erb posts/show.html.erb], loaded
+    end
+  end
+
   def test_it_scans_files_outside_controllers_models_and_views
     Dir.mktmpdir do |root|
       write(root, "app/helpers/admin_helper.rb", <<~CODE)

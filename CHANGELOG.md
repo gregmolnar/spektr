@@ -17,6 +17,11 @@
 * Deserialization: check `YAML.load`, `YAML.unsafe_load` and `Psych`
 * Fix crashes in the JSON encoding and JSON entity escape checks
 * Follow instance variables and locals into views: parent controllers and concerns, explicit renders, layouts, partials and mailer views
+* Follow values into ViewComponent templates, inherited controller actions and templates, `application/` partials, dynamic layouts (`layout :method`, `layout -> { ... }`), `local_assigns` and `before_action { ... }` blocks
+* Follow values into more views: implicit actions, Devise and Administrate views, `append_view_path` directories, interpolated partial names, `turbo_stream` partials, `to_partial_path`, nested layouts, `render layout:`, `mail(template_path:)`, Kaminari and public_activity partials
+* Scan `.turbo_stream.erb` templates and variants (`show.html+phone.erb`); skip `app/assets`
+* `map { ... }` results are tainted by the block's values, not the receiver
+* `layout :name` calls the method `name` instead of using it as the layout name
 * Scope instance variables in controllers to the action reading them, and follow calls to app classes into their methods
 * Fix view directories of multi-word controllers and detection of models that define nested classes
 * link_to href: ignore records (`link_to @post`, associations, `[:admin, @post]`) and URLs with a fixed scheme (`"/search?q=#{params[:q]}"`); report variables named like route helpers (`@return_url`)

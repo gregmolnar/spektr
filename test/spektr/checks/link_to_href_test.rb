@@ -141,6 +141,7 @@ class LinkToHrefTest < Minitest::Test
       <%= link_to "Audit", @post.audit_url %>
       <%= link_to "Dashboard", @post.any_dashboard_url %>
       <% @post.comments.each do |comment| %><%= link_to "View", comment %><% end %>
+      <%= link_to "Linked", @post.linked_object %>
     ERB
     assert_equal [
       [1, "Cross-Site Scripting: Unsafe model attribute in link_to", :medium],
@@ -177,8 +178,10 @@ class LinkToHrefTest < Minitest::Test
       <%= link_to "Site", "https://example.com/#{params[:path]}" %>
       <%= link_to "Mail", "mailto:#{params[:email]}" %>
       <%= link_to "Plus", "/search/" + params[:q] %>
+      <%= link_to "Comment", "#{post_url(@post)}#comment-#{params[:id]}" %>
+      <%= link_to "Other", "#{params[:host]}/posts" %>
     ERB
-    assert_equal [], warnings(view)
+    assert_equal [7], warnings(view)
   end
 
   private
@@ -188,6 +191,7 @@ class LinkToHrefTest < Minitest::Test
     app.models << Spektr::Targets::Model.new("app/models/post.rb", <<~RUBY)
       class Post < ApplicationRecord
         belongs_to :author
+        belongs_to :event
         has_many :comments
         has_one_attached :cover_image
 
@@ -208,11 +212,23 @@ class LinkToHrefTest < Minitest::Test
         end
 
         define_method(:audit_url) { "https://audit.example.com/\#{id}" }
+
+        def linked_object
+          return author.profile if author
+
+          self.event || first_comment
+        end
+
+        def first_comment
+          comments.first
+        end
       end
     RUBY
     app.models << Spektr::Targets::Model.new("app/models/event.rb", "class Event < ApplicationRecord; end")
     app.models << Spektr::Targets::Model.new("app/models/author.rb", <<~'RUBY')
       class Author < ApplicationRecord
+        has_one :profile
+
         def dashboard_url
           "https://example.com/authors/#{id}"
         end

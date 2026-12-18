@@ -115,9 +115,13 @@ module Spektr
         when Prism::CallNode
           if route_helper?(node) || fixed_scheme?(node)
             true
+          elsif (node.arguments.nil? && @app.model_index.association_names.include?(node.name.to_s)) || record?(node, target)
+            # check / raw_transaction.check / comments.first: a record links to its route
+            true
           elsif node.name == :try && node.arguments&.arguments&.first.is_a?(Prism::SymbolNode)
             safe_model_method?(node.arguments.arguments.first.unescaped.to_sym, checking)
-          elsif node.receiver
+          elsif node.receiver || node.arguments.nil?
+            # other.url, self.url or url: another model method
             safe_model_method?(node.name, checking)
           else
             false
@@ -178,7 +182,14 @@ module Spektr
       def fixed_scheme?(node)
         case node
         when Prism::InterpolatedStringNode
-          node.parts.first.is_a?(Prism::StringNode) && node.parts.first.unescaped.match?(FIXED_SCHEME)
+          first = node.parts.first
+          if first.is_a?(Prism::StringNode)
+            first.unescaped.match?(FIXED_SCHEME)
+          else
+            # "#{post_url(post)}#comments": starts with a full route URL
+            first.is_a?(Prism::EmbeddedStatementsNode) && (url = first.statements&.body&.last).is_a?(Prism::CallNode) &&
+              url.receiver.nil? && url.name.end_with?('_url')
+          end
         when Prism::CallNode
           node.name == :+ && (node.receiver.is_a?(Prism::StringNode) ? node.receiver.unescaped.match?(FIXED_SCHEME) : fixed_scheme?(node.receiver))
         else

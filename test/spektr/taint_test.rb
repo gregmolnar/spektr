@@ -24,6 +24,20 @@ class TaintTest < Minitest::Test
     RUBY
   end
 
+  def test_mapping_blocks_give_the_block_values
+    assert_equal [3, 4, 5, 9], flagged_lines(controller(<<~RUBY))
+      def index
+        eval(params[:codes].map { |code| code.strip }.join)
+        eval(params[:codes].map(&:strip).join)
+        eval(params[:codes].select { |code| code.present? }.join)
+        eval(params[:codes].map { |code| code.to_i }.join)
+        eval(params[:codes].map { "ls" }.join)
+        eval(params[:codes].sum { |code| code.size }.to_s)
+        eval(params[:codes].each_with_object([]) { |code, all| all << code }.join)
+      end
+    RUBY
+  end
+
   def test_the_value_of_parentheses_is_the_last_statement
     assert_equal [3], flagged_lines(controller(<<~RUBY))
       def index

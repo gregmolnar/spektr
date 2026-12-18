@@ -234,8 +234,16 @@ module Spektr
     #   return unless PAGES.include?(params[:page])
     #   if PAGES.include?(params[:page]) ... end
     #   params[:page].in?(PAGES)
-    def allowlisted?(value, call)
-      definition = @target.def_at(call.location.start_offset)
+    #   @page = id after such a check, in a before_action
+    def allowlisted?(value, call, target = @target, depth = 0)
+      if value.is_a?(Prism::InstanceVariableReadNode) && depth.zero?
+        writes = @app.taint.ivar_assignments(value, target)
+        return writes.any? && writes.all? do |write, write_target|
+          !@app.taint.tainted?(write.value, write_target) || allowlisted?(write.value, write.node, write_target, depth + 1)
+        end
+      end
+
+      definition = target.def_at(call.location.start_offset)
       return false unless definition
 
       checked = value.slice

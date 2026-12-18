@@ -133,8 +133,13 @@ module Spektr
       @model_paths ||= find_files('app/**/models')
     end
 
+    # HTML, Turbo Stream and JavaScript templates, with variants
+    # (show.html+phone.erb).
+    VIEW_FILE = /\.(?:(?:html|turbo_stream)(?:\+[\w-]+)?\.(?:erb|haml|slim)|js\.erb|rhtml)\z/
+
     def view_paths
-      @view_paths ||= find_files('app', "{#{%w[html.erb html.haml rhtml js.erb html.slim].join(',')}}")
+      @view_paths ||= Dir.glob(File.join(@root, 'app', '**', '*.{erb,haml,slim,rhtml}')).grep(VIEW_FILE)
+                         .reject { |path| path.include?('/app/assets/') }
     end
 
     def config_file_paths

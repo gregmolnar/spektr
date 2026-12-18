@@ -9,7 +9,9 @@ module Spektr
   # * block parameters (`params[:ids].each { |id| ... }`)
   # * instance variables within a class and from its parents and concerns, and
   #   into the views rendered by controller actions and mailers (see RenderGraph)
-  # * partial locals
+  # * partial locals, also through `local_assigns`
+  # * ViewComponent templates: instance variables and methods of the component,
+  #   whose arguments come from `XComponent.new(...)` call sites
   # * method parameters, by looking at the call sites of the method across the app
   # * return values of methods called without a receiver in the same file
   #
@@ -53,6 +55,10 @@ module Spektr
       exists? count sum minimum maximum average calculate none all unscoped scoping lock
       authorize policy_scope
     ].freeze
+
+    # Methods whose result is made of their block's values. Block parameters
+    # carry the receiver's taint, so map { |x| x } stays tainted.
+    MAPPING_METHODS = %i[map collect flat_map collect_concat filter_map sum to_h].freeze
 
     # Methods on an object whose result contains their arguments.
     PROPAGATING_METHODS = %i[
@@ -162,13 +168,26 @@ module Spektr
 
     def call_tainted?(node, target)
       if (locals = partial_locals(node, target))
-        return locals.any? { |local| tainted?(local.value, local.target) }
+        return true if locals.any? { |local| tainted?(local.value, local.target) }
+
+        # local_assigns.fetch(:title, default)
+        return local_assigns_key(node) && node.name == :fetch && tainted?(node.arguments.arguments[1], target)
+      end
+      if (method = component_method(node, target))
+        return returns_tainted?(*method) if method.first.is_a?(Prism::DefNode)
+
+        # attr_reader :title
+        return ivar_tainted?(:"@#{node.name}", 0, method.last)
       end
       return mailer_params_tainted?(target) if mailer_params?(node, target)
       return true if source_call?(node, target)
       return false if safe_call?(node) || constant_lookup?(node)
       if (method = app_method(node))
         return method == :object ? false : returns_tainted?(*method)
+      end
+      # map { |item| Record.create!(item) }: the block's values, not the receiver's
+      if MAPPING_METHODS.include?(node.name) && node.block.is_a?(Prism::BlockNode)
+        return node.block.body ? tainted?(node.block.body, target) : false
       end
       return true if tainted?(node.receiver, target)
       return true if arguments_propagate?(node) && tainted?(node.arguments, target)
@@ -350,10 +369,50 @@ module Spektr
     # Locals of a partial (`item` in `render "row", item: x`), nil when node is
     # not one.
     def partial_locals(node, target)
-      return unless target.is_a?(Targets::View) && node.receiver.nil? && node.arguments.nil? && node.block.nil?
+      return unless target.is_a?(Targets::View)
+
+      if (key = local_assigns_key(node))
+        # local_assigns[:title]: no locals passed means nil
+        return @app.render_graph.locals(target, key)
+      end
+      return unless node.receiver.nil? && node.arguments.nil? && node.block.nil?
 
       locals = @app.render_graph.locals(target, node.name)
       locals if locals.any?
+    end
+
+    # :title for local_assigns[:title], local_assigns.fetch(:title, ...) and
+    # local_assigns.dig(:title, ...).
+    def local_assigns_key(node)
+      return unless %i[[] fetch dig].include?(node.name)
+
+      receiver = node.receiver
+      return unless receiver.is_a?(Prism::CallNode) && receiver.name == :local_assigns && receiver.receiver.nil?
+
+      key = node.arguments&.arguments&.first
+      key.unescaped.to_sym if key.is_a?(Prism::SymbolNode) || key.is_a?(Prism::StringNode)
+    end
+
+    # The method a receiver-less call in a ViewComponent template calls, as
+    # [definition, target]; an attr_reader gives [call, target].
+    def component_method(node, target)
+      return unless target.is_a?(Targets::View) && node.receiver.nil?
+
+      graph = @app.render_graph
+      klass = graph.component(target)
+      return unless klass
+
+      graph.find_method(klass, node.name) || attr_reader(klass, node.name)
+    end
+
+    def attr_reader(klass, name)
+      [klass, *@app.render_graph.ancestors(klass)].each do |each_class|
+        each_class.find_calls(:attr_reader).each do |call|
+          next unless call.receiver.nil?
+          return [call, each_class] if call.arguments&.arguments&.any? { |argument| argument.is_a?(Prism::SymbolNode) && argument.unescaped.to_sym == name }
+        end
+      end
+      nil
     end
 
     # In mailers `params` are the arguments of `Mailer.with(...)`.

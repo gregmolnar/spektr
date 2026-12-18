@@ -23,6 +23,32 @@ class RenderTest < Minitest::Test
       controller_warnings(Spektr::Checks::Render, code)
   end
 
+  def test_paths_checked_in_a_callback_are_safe
+    code = <<~'RUBY'
+      class PagesController < ApplicationController
+        before_action :find_page
+
+        def show
+          render @page
+        end
+
+        def edit
+          render @draft
+        end
+
+        private
+
+        def find_page
+          id = params[:id]
+          raise ActionController::RoutingError, "Not found" unless PAGES.include?(id)
+          @page = id
+          @draft = params[:draft]
+        end
+      end
+    RUBY
+    assert_equal [[9, :high]], controller_warnings(Spektr::Checks::Render, code)
+  end
+
   def test_fixed_render_paths_are_safe
     code = <<~'RUBY'
       class PagesController < ApplicationController
