@@ -26,6 +26,8 @@
 * Fix view directories of multi-word controllers and detection of models that define nested classes
 * link_to href: ignore records (`link_to @post`, associations, `[:admin, @post]`) and URLs with a fixed scheme (`"/search?q=#{params[:q]}"`); report variables named like route helpers (`@return_url`)
 * link_to href: report model attributes (`link_to "Site", @user.website`) with medium confidence; model methods returning fixed URLs are safe
+* New configuration checks: disabled SSL verification, `force_ssl` off in production, insecure session cookie settings, `validates format:` regexes using `^`/`$` instead of `\A`/`\z`, and end-of-life Rails and Ruby versions
+* Detect the Ruby version from `.ruby-version`, `Gemfile.lock`, or `.tool-versions` instead of defaulting to 2.7.1 when unknown
 
 ## 1.0.2
 

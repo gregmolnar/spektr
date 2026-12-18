@@ -1,7 +1,8 @@
 module Spektr
   class App
-    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors, :rails_version,
-                  :production_config, :gem_specs, :ruby_version, :json_escapes_html, :open_redirects_raise
+    attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors,
+                  :production_config, :json_escapes_html, :open_redirects_raise
+    attr_writer :rails_version, :gem_specs, :ruby_version
 
     def initialize(checks:, ignore: [], root: './')
       @root = root
@@ -21,9 +22,6 @@ module Spektr
         advisories: []
       }
       @ignore = ignore
-      @ruby_version = '2.7.1'
-      version_file = File.join(root, '.ruby-version')
-      @ruby_version = File.read(version_file).lines.first if File.exist?(version_file)
     end
 
     def load
@@ -180,10 +178,17 @@ module Spektr
       Dir.glob(File.join(@root, path, '**', "*.#{extensions}"))
     end
 
-    def gem_specs
-      return unless File.exist? "#{@root}/Gemfile.lock"
+    def lockfile_parser
+      return @lockfile_parser if defined?(@lockfile_parser)
 
-      @gem_specs ||= Bundler::LockfileParser.new(Bundler.read_file("#{@root}/Gemfile.lock")).specs
+      lockfile = File.join(@root, 'Gemfile.lock')
+      @lockfile_parser = File.exist?(lockfile) ? Bundler::LockfileParser.new(Bundler.read_file(lockfile)) : nil
+    end
+
+    def gem_specs
+      return @gem_specs if defined?(@gem_specs)
+
+      @gem_specs = lockfile_parser&.specs
     end
 
     def has_gem?(name)
@@ -195,13 +200,59 @@ module Spektr
     # The Rails version from Gemfile.lock: the rails gem, or its components for
     # apps that do not depend on rails itself. nil when unknown.
     def rails_version
-      return @rails_version if @rails_version
+      return @rails_version if defined?(@rails_version) && @rails_version
       return unless gem_specs
 
       spec = %w[rails railties actionpack activerecord].lazy.filter_map do |name|
         gem_specs.find { |each| each.name == name }
       end.first
       @rails_version = spec && Gem::Version.new(spec.version)
+    end
+
+    # The Ruby version from .ruby-version, Gemfile.lock, or .tool-versions.
+    # nil when unknown.
+    def ruby_version
+      return @ruby_version if defined?(@ruby_version)
+
+      @ruby_version = detect_ruby_version
+    end
+
+    def ruby_version_source
+      ruby_version
+      @ruby_version_source || '.ruby-version'
+    end
+
+    private
+
+    def detect_ruby_version
+      version_file = File.join(@root, '.ruby-version')
+      if File.exist?(version_file)
+        version = File.read(version_file).lines.first&.strip&.slice(/\d+\.\d+(?:\.\d+)?/)
+        if version
+          @ruby_version_source = '.ruby-version'
+          return version
+        end
+      end
+
+      if (lockfile_ruby = lockfile_parser&.ruby_version)
+        version = lockfile_ruby[/\d+\.\d+(?:\.\d+)?/]
+        if version
+          @ruby_version_source = 'Gemfile.lock'
+          return version
+        end
+      end
+
+      tool_versions = File.join(@root, '.tool-versions')
+      if File.exist?(tool_versions)
+        line = File.readlines(tool_versions).find { |l| l.match?(/^\s*ruby\s+/) }
+        version = line&.sub(/^\s*ruby\s+/, '')&.slice(/\d+\.\d+(?:\.\d+)?/)
+        if version
+          @ruby_version_source = '.tool-versions'
+          return version
+        end
+      end
+
+      nil
     end
   end
 end
