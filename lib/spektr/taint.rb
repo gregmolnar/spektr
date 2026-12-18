@@ -7,7 +7,9 @@ module Spektr
   #   unconditional reassignment replaces the earlier value, a conditional one
   #   (inside if/case/loops/blocks/...) adds to it
   # * block parameters (`params[:ids].each { |id| ... }`)
-  # * instance variables within a class, and from controller actions to their views
+  # * instance variables within a class and from its parents and concerns, and
+  #   into the views rendered by controller actions and mailers (see RenderGraph)
+  # * partial locals
   # * method parameters, by looking at the call sites of the method across the app
   # * return values of methods called without a receiver in the same file
   #
@@ -86,7 +88,7 @@ module Spektr
       when Prism::ItLocalVariableReadNode
         local_tainted?(:it, node.location.start_offset, target)
       when Prism::InstanceVariableReadNode
-        ivar_tainted?(node.name, target)
+        ivar_tainted?(node.name, node.location.start_offset, target)
       when Prism::LocalVariableWriteNode, Prism::LocalVariableOrWriteNode, Prism::LocalVariableAndWriteNode,
            Prism::LocalVariableOperatorWriteNode, Prism::InstanceVariableWriteNode, Prism::InstanceVariableOrWriteNode,
            Prism::InstanceVariableAndWriteNode, Prism::InstanceVariableOperatorWriteNode, Prism::MultiWriteNode,
@@ -143,8 +145,15 @@ module Spektr
     end
 
     def call_tainted?(node, target)
+      if (locals = partial_locals(node, target))
+        return locals.any? { |local| tainted?(local.value, local.target) }
+      end
+      return mailer_params_tainted?(target) if mailer_params?(node, target)
       return true if source_call?(node, target)
       return false if safe_call?(node)
+      if (method = app_method(node))
+        return method == :object ? false : returns_tainted?(*method)
+      end
       return true if tainted?(node.receiver, target)
       return true if arguments_propagate?(node) && tainted?(node.arguments, target)
       return true if node.block.is_a?(Prism::BlockArgumentNode) && tainted?(node.block.expression, target)
@@ -182,10 +191,45 @@ module Spektr
 
     def model_constant?(node)
       name = node.full_name
-      @model_names ||= @app.models.map { |model| model.name.to_s }
+      @model_names ||= @app.models.flat_map { |model| [model.definition_name, model.name].compact.map(&:to_s) }.uniq
       @model_names.any? { |model| model == name || model.split('::').last == name.split('::').last }
     rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
       false
+    end
+
+    # Calls to classes defined in the app are followed into their code instead
+    # of assuming arguments flow into the result:
+    #
+    #   AppClass.new(...)            :object, its arguments reach the methods
+    #                                through `initialize` (see call_sites)
+    #   AppClass.call(...)           [definition of self.call, target]
+    #   AppClass.new(...).run        [definition of run, target]
+    #
+    # nil for anything else, including methods not found in the class.
+    def app_method(node)
+      graph = @app.render_graph
+      receiver = node.receiver
+      if constant?(receiver) && (klass = graph.class_named(constant_full_name(receiver)))
+        return :object if node.name == :new
+
+        definition = klass.methods.find { |each| each.name == node.name && each.receiver.is_a?(Prism::SelfNode) }
+        return [definition, klass] if definition
+      elsif receiver.is_a?(Prism::CallNode) && receiver.name == :new && constant?(receiver.receiver) &&
+            (klass = graph.class_named(constant_full_name(receiver.receiver)))
+        definition = klass.methods.find { |each| each.name == node.name && each.receiver.nil? }
+        return [definition, klass] if definition
+      end
+      nil
+    end
+
+    def constant?(node)
+      node.is_a?(Prism::ConstantReadNode) || node.is_a?(Prism::ConstantPathNode)
+    end
+
+    def constant_full_name(node)
+      node.full_name
+    rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+      nil
     end
 
     # The value of a method is its last expression or any explicit `return`.
@@ -247,29 +291,49 @@ module Spektr
       end
     end
 
-    def ivar_tainted?(name, target)
-      writes = if target.respond_to?(:view_path)
-                 controller_ivar_writes(name, target)
-               else
-                 target.ivar_writes.select { |write| write.name == name }.map { |write| [write, target] }
-               end
-      writes.any? { |write, write_target| tainted?(write.value, write_target) }
+    def ivar_tainted?(name, offset, target)
+      ivar_writes(name, offset, target).any? { |write, write_target| tainted?(write.value, write_target) }
     end
 
-    # Instance variables a view can see: the ones assigned in the action that
-    # renders it and in the non-action methods (callbacks) of its controller.
-    def controller_ivar_writes(name, view)
-      @app.controllers.flat_map do |controller|
-        actions = controller.actions.select { |action| action.template == view.view_path }
-        next [] if actions.empty?
+    # Assignments to an instance variable that code in target can see.
+    def ivar_writes(name, offset, target)
+      graph = @app.render_graph
+      if target.respond_to?(:view_path)
+        # assigned by the actions/mailer methods rendering the view, or in the
+        # view and the views rendering it as a partial
+        graph.contexts(target).flat_map { |context| graph.ivar_writes(context, name) } +
+          [target, *graph.renderer_views(target)].flat_map { |view| own_ivar_writes(name, view) }
+      elsif graph.renderer_class?(target) && (definition = target.def_at(offset)) && graph.action?(target, definition)
+        # in a controller action: that action, callbacks and inherited methods
+        graph.ivar_writes(RenderGraph::Context.new(target, definition), name)
+      else
+        own_ivar_writes(name, target) +
+          (graph.ancestors(target) + graph.concerns(target)).flat_map { |parent| own_ivar_writes(name, parent) }
+      end
+    end
 
-        action_nodes = controller.actions.map(&:node)
-        controller.ivar_writes.select do |write|
-          next false unless write.name == name
+    def own_ivar_writes(name, target)
+      target.ivar_writes.select { |write| write.name == name }.map { |write| [write, target] }
+    end
 
-          definition = controller.def_at(write.start_offset)
-          actions.any? { |action| action.node.equal?(definition) } || !action_nodes.any? { |node| node.equal?(definition) }
-        end.map { |write| [write, controller] }
+    # Locals of a partial (`item` in `render "row", item: x`), nil when node is
+    # not one.
+    def partial_locals(node, target)
+      return unless target.is_a?(Targets::View) && node.receiver.nil? && node.arguments.nil? && node.block.nil?
+
+      locals = @app.render_graph.locals(target, node.name)
+      locals if locals.any?
+    end
+
+    # In mailers `params` are the arguments of `Mailer.with(...)`.
+    def mailer_params?(node, target)
+      node.name == :params && node.receiver.nil? && !target.is_a?(Targets::View) && @app.render_graph.mailer?(target)
+    end
+
+    def mailer_params_tainted?(target)
+      class_name = target.definition_name.to_s.split('::').last
+      calls_named(:with, target).any? do |call, call_target|
+        constant_named?(call.receiver, class_name) && tainted?(call.arguments, call_target)
       end
     end
 
@@ -372,10 +436,12 @@ module Spektr
     # * instance methods of a module (helpers, concerns): calls without a receiver anywhere
     # * instance methods of a class: calls without a receiver from the same file or a
     #   subclass, and `Klass.new(...).method(...)`
+    # * mailer methods: `Mailer.method(...)` and `Mailer.with(...).method(...)`
     def call_sites(definition, target)
       namespace = target.namespace_at(definition.location.start_offset)
       class_name = namespace_name(namespace)
       singleton = definition.receiver.is_a?(Prism::SelfNode) || namespace.is_a?(Prism::SingletonClassNode)
+      mailer = !singleton && @app.render_graph.mailer?(target)
 
       if definition.name == :initialize
         return calls_named(:new, target).select do |call, call_target|
@@ -395,8 +461,14 @@ module Spektr
           end
         elsif singleton
           constant_named?(call.receiver, class_name)
+        elsif call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :new
+          constant_named?(call.receiver.receiver, class_name)
+        elsif mailer
+          # Mailer.welcome(user) / Mailer.with(...).welcome(user)
+          constant_named?(call.receiver, class_name) ||
+            (call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :with && constant_named?(call.receiver.receiver, class_name))
         else
-          call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :new && constant_named?(call.receiver.receiver, class_name)
+          false
         end
       end
     end

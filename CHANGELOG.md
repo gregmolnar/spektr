@@ -12,6 +12,9 @@
 * Mass assignment: only report params that were not permitted
 * Deserialization: check `YAML.load`, `YAML.unsafe_load` and `Psych`
 * Fix crashes in the JSON encoding and JSON entity escape checks
+* Follow instance variables and locals into views: parent controllers and concerns, explicit renders, layouts, partials and mailer views
+* Scope instance variables in controllers to the action reading them, and follow calls to app classes into their methods
+* Fix view directories of multi-word controllers and detection of models that define nested classes
 
 ## 1.0.2
 

@@ -8,6 +8,24 @@ module Spektr
 
     private
 
+    # `self` in an instance method of a model, or in a block in its class body
+    # (callbacks such as `after_create { ... }` run on the record), is a record.
+    def evaluate(node, target)
+      return true if node.is_a?(Prism::SelfNode) && record_self?(node, target)
+
+      super
+    end
+
+    def record_self?(node, target)
+      return false unless @app.models.include?(target)
+
+      offset = node.location.start_offset
+      return false if target.namespace_at(offset).is_a?(Prism::SingletonClassNode)
+
+      definition = target.def_at(offset)
+      definition ? definition.receiver.nil? : target.blocks_at(offset).any?
+    end
+
     def source_call?(node, _target)
       return false if safe_call?(node)
 

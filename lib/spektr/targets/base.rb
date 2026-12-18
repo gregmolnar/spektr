@@ -20,7 +20,8 @@ module Spektr
       end
 
       attr_accessor :path, :name, :options, :ast, :parent, :parent_modules, :methods, :calls, :interpolated_xstrings, :lvars
-      attr_reader :lvar_writes, :ivar_writes, :blocks, :branches, :namespaces
+      attr_reader :lvar_writes, :ivar_writes, :blocks, :branches, :namespaces,
+                  :class_name, :superclass_name, :lexical_scope, :includes, :layout_calls
 
       def initialize(path, content)
         Spektr.logger.debug "loading #{path}"
@@ -41,6 +42,9 @@ module Spektr
         @blocks = []
         @branches = []
         @namespaces = []
+        @module_stack = []
+        @includes = []
+        @layout_calls = []
         @ast.value.accept(self)
         @name = @path.split('/').last if @name&.blank?
         @name = @name.prepend("#{@parent_modules.map(&:name).join('::')}::") if @name && @parent_modules.any?
@@ -116,6 +120,12 @@ module Spektr
                .sort_by { |_call, block| -block.location.start_offset }
       end
 
+      # Full name of the first class defined in the file, or of the innermost
+      # module when it defines no class (e.g. a concern).
+      def definition_name
+        @class_name || @module_name
+      end
+
       def covers?(node, offset)
         node.location.start_offset <= offset && offset < node.location.end_offset
       end
@@ -126,6 +136,13 @@ module Spektr
 
 
       def visit_call_node(node)
+        if node.receiver.nil? && node.name == :include
+          node.arguments&.arguments&.each do |argument|
+            name = constant_name(argument)
+            @includes << [name, @module_stack.dup] if name
+          end
+        end
+        @layout_calls << node if node.receiver.nil? && node.name == :layout
         @calls << node
         @blocks << [node, node.block] if node.block.is_a?(Prism::BlockNode)
         super
@@ -227,14 +244,24 @@ module Spektr
           @parent = node.constant_path.parent.name.to_s
         end
         @parent = @parent.prepend("#{@parent_modules.map(&:name).join('::')}::") if @parent_modules.any?
-        super
+        own_name = constant_name(node.constant_path)
+        if @class_name.nil? && own_name
+          @class_name = [*@module_stack, own_name].join('::')
+          @superclass_name = constant_name(node.superclass)
+          @lexical_scope = @module_stack.dup
+        end
+        with_module(own_name) { super }
       end
 
       def visit_module_node(node)
         @namespaces << node
         @parent_modules << node.constant_path.parent.name if node.constant_path && node.constant_path.respond_to?(:parent) && node.constant_path.parent
         @parent_modules << node
-        super
+        own_name = constant_name(node.constant_path)
+        with_module(own_name) do
+          @module_name = @module_stack.join('::') if own_name
+          super
+        end
       end
 
       def visit_def_node(node)
@@ -260,6 +287,21 @@ module Spektr
       end
 
       private
+
+      def with_module(name)
+        @module_stack.push(name) if name
+        yield
+      ensure
+        @module_stack.pop if name
+      end
+
+      def constant_name(node)
+        return unless node.is_a?(Prism::ConstantReadNode) || node.is_a?(Prism::ConstantPathNode)
+
+        node.full_name.delete_prefix('::')
+      rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+        nil
+      end
 
       def innermost(nodes, offset)
         nodes.select { |node| covers?(node, offset) }.max_by { |node| node.location.start_offset }

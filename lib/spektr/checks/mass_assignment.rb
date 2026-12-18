@@ -11,13 +11,14 @@ module Spektr
       def run
         return unless super
 
-        model_names = @app.models.collect(&:name)
+        model_names = @app.models.flat_map { |model| [model.definition_name, model.name] }.compact.uniq
         calls = []
         model_names.each do |receiver|
           %i[new build create].each do |method|
-            calls.concat @target.find_calls(method, receiver&.to_sym)
+            calls.concat @target.find_calls(method, receiver.to_sym)
           end
         end
+        calls.uniq!
         calls.each do |call|
           argument = call.arguments&.arguments&.first
           next if argument.nil?

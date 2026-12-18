@@ -244,6 +244,22 @@ class TaintTest < Minitest::Test
     RUBY
   end
 
+  def test_models_with_nested_classes_are_recognized
+    app = Spektr::App.new(checks: [Spektr::Checks::Evaluation])
+    app.models << Spektr::Targets::Model.new("app/models/invoice.rb", <<~RUBY)
+      class Invoice < ApplicationRecord
+        class NotPaid < StandardError; end
+      end
+    RUBY
+    app.controllers << Spektr::Targets::Controller.new("app/controllers/things_controller.rb", controller(<<~RUBY))
+      def index
+        eval(Invoice.create!(title: params[:title]).number)
+      end
+    RUBY
+    app.scan!
+    assert_empty app.warnings
+  end
+
   def test_arguments_flow_through_string_building_and_module_functions
     assert_equal [3, 4, 5, 6], flagged_lines(controller(<<~RUBY))
       def index
@@ -252,6 +268,50 @@ class TaintTest < Minitest::Test
         eval(format("ls %s", params[:dir]))
         eval(["ls", params[:dir]].join(" "))
         eval(logger.info(params[:code]))
+      end
+    RUBY
+  end
+
+  def test_instance_variables_of_other_actions_are_not_visible
+    assert_equal [], flagged_lines(controller(<<~RUBY))
+      def create
+        @code = params[:code]
+      end
+
+      def show
+        @code = "ls"
+        eval(@code)
+      end
+    RUBY
+  end
+
+  def test_app_classes_are_followed_into_their_methods
+    lib = { "app/services/command.rb" => <<~RUBY }
+      class Command
+        def self.build(name)
+          "ls"
+        end
+
+        def initialize(name)
+          @name = name
+        end
+
+        def label
+          "command"
+        end
+
+        def to_s
+          @name
+        end
+      end
+    RUBY
+    assert_equal ["app/controllers/things_controller.rb:6", "app/controllers/things_controller.rb:7"], run_app(controller(<<~RUBY), lib)
+      def index
+        eval(Command.new(params[:name]).label)
+        eval(Command.build(params[:name]))
+        eval(Command.new(params[:name]))
+        eval(Command.new(params[:name]).to_s)
+        eval(Unknown.new(params[:name]).to_s)
       end
     RUBY
   end

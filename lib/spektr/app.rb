@@ -69,6 +69,10 @@ module Spektr
       @model_taint ||= ModelTaint.new(self)
     end
 
+    def render_graph
+      @render_graph ||= RenderGraph.new(self)
+    end
+
     def targets
       [
         *@controllers, *@views, *@models, *@routes, *@initializers,
