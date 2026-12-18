@@ -10,6 +10,8 @@
 * Rewrite model attribute detection for XSS on top of the taint tracking; treat `to_json` and escaping helpers as safe
 * SQL injection: check `joins`, ignore hash, `["sql ?", value]` and permitted params conditions
 * SQL injection: check `order`, `reorder`, `pluck` and `pick` (before Rails 6.0), `count_by_sql`, `Arel.sql` and raw SQL on connections (`execute`, `exec_query`, `select_all`, ...); `sanitize_sql*` and `quote` make values safe
+* New checks: open redirect, unsafe reflection, dynamic render path, template injection, `send_file` path traversal and dangerous permitted attributes
+* Values looked up in constants (`TYPES[params[:type]]`, `TYPES.fetch(...)`) and values checked against an allowlist (`return unless TYPES.include?(...)`) are not user input
 * Read the Rails version from `railties`/`actionpack`/`activerecord` when the app does not depend on `rails`, and do not report version-specific vulnerabilities when the version is unknown
 * Mass assignment: only report params that were not permitted
 * Deserialization: check `YAML.load`, `YAML.unsafe_load` and `Psych`

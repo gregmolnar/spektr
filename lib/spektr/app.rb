@@ -1,7 +1,7 @@
 module Spektr
   class App
     attr_accessor :root, :checks, :initializers, :controllers, :models, :views, :lib_files, :app_files, :config_files, :routes, :warnings, :errors, :rails_version,
-                  :production_config, :gem_specs, :ruby_version, :json_escapes_html
+                  :production_config, :gem_specs, :ruby_version, :json_escapes_html, :open_redirects_raise
 
     def initialize(checks:, ignore: [], root: './')
       @root = root

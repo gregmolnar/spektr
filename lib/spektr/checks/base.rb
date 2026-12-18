@@ -230,6 +230,64 @@ module Spektr
       end
     end
 
+    # Whether value was checked against a list before call in the same method:
+    #   return unless PAGES.include?(params[:page])
+    #   if PAGES.include?(params[:page]) ... end
+    #   params[:page].in?(PAGES)
+    def allowlisted?(value, call)
+      definition = @target.def_at(call.location.start_offset)
+      return false unless definition
+
+      checked = value.slice
+      guards = []
+      walk = lambda do |node|
+        guards << node if node.is_a?(Prism::IfNode) || node.is_a?(Prism::UnlessNode)
+        node.compact_child_nodes.each(&walk)
+      end
+      walk.call(definition)
+      guards.any? do |guard|
+        next false unless allowlist_check?(guard.predicate, checked)
+
+        if guard.location.start_offset > call.location.start_offset
+          false
+        elsif covers_node?(guard.statements, call)
+          # if PAGES.include?(x) then ...call... end
+          guard.is_a?(Prism::IfNode)
+        else
+          # return/raise unless PAGES.include?(x), before the call
+          guard.is_a?(Prism::UnlessNode) && guard.location.end_offset <= call.location.start_offset &&
+            exits?(guard.statements)
+        end
+      end
+    end
+
+    def allowlist_check?(node, checked)
+      node = node.body.last if node.is_a?(Prism::ParenthesesNode) && node.body.respond_to?(:body)
+      case node
+      when Prism::AndNode
+        allowlist_check?(node.left, checked) || allowlist_check?(node.right, checked)
+      when Prism::CallNode
+        argument = node.arguments&.arguments&.first
+        (%i[include? key? has_key? member?].include?(node.name) && argument&.slice == checked) ||
+          (node.name == :in? && node.receiver&.slice == checked)
+      else
+        false
+      end
+    end
+
+    def covers_node?(container, node)
+      container && container.location.start_offset <= node.location.start_offset &&
+        node.location.end_offset <= container.location.end_offset
+    end
+
+    def exits?(statements)
+      last = last_expression(statements)
+      # head :not_found and return
+      last = last.right while last.is_a?(Prism::AndNode) || last.is_a?(Prism::OrNode)
+      last.is_a?(Prism::ReturnNode) || last.is_a?(Prism::NextNode) ||
+        (last.is_a?(Prism::CallNode) && %i[raise fail head redirect_to render].include?(last.name) && last.receiver.nil?)
+    end
+
     def last_expression(node)
       case node
       when Prism::StatementsNode then last_expression(node.body.last)

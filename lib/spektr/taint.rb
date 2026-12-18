@@ -166,7 +166,7 @@ module Spektr
       end
       return mailer_params_tainted?(target) if mailer_params?(node, target)
       return true if source_call?(node, target)
-      return false if safe_call?(node)
+      return false if safe_call?(node) || constant_lookup?(node)
       if (method = app_method(node))
         return method == :object ? false : returns_tainted?(*method)
       end
@@ -185,6 +185,14 @@ module Spektr
       SAFE_METHODS.include?(node.name) || SQL_SANITIZERS.include?(node.name) || sql_quote?(node) ||
         node.name.end_with?('?') ||
         (node.receiver.nil? && (SAFE_FUNCTIONS.include?(node.name) || node.name.match?(ROUTE_HELPER)))
+    end
+
+    # TYPES[params[:type]] or TYPES.fetch(params[:type]): values of a constant
+    # collection, whatever the key. The block of fetch gives the default.
+    def constant_lookup?(node)
+      %i[[] fetch dig values_at].include?(node.name) &&
+        (node.receiver.is_a?(Prism::ConstantReadNode) || node.receiver.is_a?(Prism::ConstantPathNode)) &&
+        !(node.name == :fetch && node.arguments&.arguments&.size.to_i > 1)
     end
 
     # quote(value) in a model or connection.quote(value); other objects may
