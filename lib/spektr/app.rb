@@ -187,10 +187,16 @@ module Spektr
       gem_specs.any? { |spec| spec.name == name }
     end
 
+    # The Rails version from Gemfile.lock: the rails gem, or its components for
+    # apps that do not depend on rails itself. nil when unknown.
     def rails_version
+      return @rails_version if @rails_version
       return unless gem_specs
 
-      @rails_version ||= Gem::Version.new(gem_specs.find { |spec| spec.name == 'rails' }&.version)
+      spec = %w[rails railties actionpack activerecord].lazy.filter_map do |name|
+        gem_specs.find { |each| each.name == name }
+      end.first
+      @rails_version = spec && Gem::Version.new(spec.version)
     end
   end
 end

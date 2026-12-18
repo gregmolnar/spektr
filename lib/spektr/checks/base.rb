@@ -244,6 +244,9 @@ module Spektr
     end
 
     def version_between?(a, b, version)
+      # an unknown version is not in any range
+      return false if version.nil?
+
       version = Gem::Version.new(version) unless version.is_a? Gem::Version
       version >= Gem::Version.new(a) && version <= Gem::Version.new(b)
     end

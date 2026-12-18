@@ -16,6 +16,12 @@ class AppTest < Minitest::Test
     assert_equal 5, app.config_files.size
   end
 
+  def test_rails_version_falls_back_to_rails_components
+    app = Spektr::App.new(checks: [])
+    app.gem_specs = [Bundler::LazySpecification.new("railties", "5.0.7.2", "ruby")]
+    assert_equal Gem::Version.new("5.0.7.2"), app.rails_version
+  end
+
   def test_files_are_loaded_only_once
     app = Spektr::App.new(checks: Spektr::Checks.load, root: "./test/apps/rails6.1")
     app.load

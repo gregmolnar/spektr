@@ -9,6 +9,8 @@
 * Fix crashes in the XSS and SQL injection checks on calls without arguments
 * Rewrite model attribute detection for XSS on top of the taint tracking; treat `to_json` and escaping helpers as safe
 * SQL injection: check `joins`, ignore hash, `["sql ?", value]` and permitted params conditions
+* SQL injection: check `order`, `reorder`, `pluck` and `pick` (before Rails 6.0), `count_by_sql`, `Arel.sql` and raw SQL on connections (`execute`, `exec_query`, `select_all`, ...); `sanitize_sql*` and `quote` make values safe
+* Read the Rails version from `railties`/`actionpack`/`activerecord` when the app does not depend on `rails`, and do not report version-specific vulnerabilities when the version is unknown
 * Mass assignment: only report params that were not permitted
 * Deserialization: check `YAML.load`, `YAML.unsafe_load` and `Psych`
 * Fix crashes in the JSON encoding and JSON entity escape checks

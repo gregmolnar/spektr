@@ -22,12 +22,22 @@ module Spektr
 
     # Methods whose return value cannot carry an attacker controlled string.
     SAFE_METHODS = %i[
-      to_i to_f to_r to_c to_d size length count bytesize hash object_id class
+      to_i to_f to_r to_c to_d size length count bytesize hash object_id class id
       == != < > <= >= <=> === ! =~ !~
     ].freeze
 
     # Kernel functions that convert their argument to a number or fail.
     SAFE_FUNCTIONS = %i[Integer Float Rational Complex].freeze
+
+    # ActiveRecord methods quoting or binding values into SQL. Their result still
+    # contains the input, but only ever ends up in SQL in practice.
+    # sanitize_sql_like only escapes wildcards, so it is not one of them.
+    SQL_SANITIZERS = %i[
+      sanitize_sql sanitize_sql_array sanitize_sql_for_conditions sanitize_sql_for_assignment
+      sanitize_sql_for_order sanitize_sql_hash_for_assignment
+      quote_string quote_column_name quote_table_name quote_table_name_for_assignment
+    ].freeze
+    CONNECTIONS = %i[connection lease_connection].freeze
 
     # Route helpers (`post_path(params[:id])`) escape their arguments.
     ROUTE_HELPER = /_(path|url)\z/
@@ -172,9 +182,16 @@ module Spektr
     end
 
     def safe_call?(node)
-      SAFE_METHODS.include?(node.name) ||
+      SAFE_METHODS.include?(node.name) || SQL_SANITIZERS.include?(node.name) || sql_quote?(node) ||
         node.name.end_with?('?') ||
         (node.receiver.nil? && (SAFE_FUNCTIONS.include?(node.name) || node.name.match?(ROUTE_HELPER)))
+    end
+
+    # quote(value) in a model or connection.quote(value); other objects may
+    # have an unrelated quote method.
+    def sql_quote?(node)
+      node.name == :quote &&
+        (node.receiver.nil? || (node.receiver.is_a?(Prism::CallNode) && CONNECTIONS.include?(node.receiver.name)))
     end
 
     # Whether the arguments of a call flow into its result.
