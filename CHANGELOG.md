@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.2.0
+
+* New checks: `SkipBeforeAction`, `Secrets`, `PathnameTraversal`, `SessionManipulation`, `RegexDos`, `Ransack`, and `UnscopedFind` (low confidence)
+
 ## 1.1.0
 
 * fix scanning gaps and scan more files
@@ -34,7 +38,6 @@
 * Add `--min-confidence` CLI flag (`low`, `medium`, `high`) and consistent CI exit codes (`0` clean, `1` findings, `2` invalid usage)
 * Add SARIF 2.1.0 output (`--output_format sarif`) for GitHub Code Scanning
 * New check: `Ruby2Shell` (CVE-2026-132825) for vulnerable Ruby versions
-* New checks: `SkipBeforeAction`, `Secrets`, `PathnameTraversal`, `SessionManipulation`, `RegexDos`, `Ransack`, and `UnscopedFind` (low confidence)
 
 ## 1.0.2
 
