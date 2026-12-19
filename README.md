@@ -107,6 +107,7 @@ The directive only applies to the named checks on the next line; a directive wit
 | --- | --- |
 | `FileAccess` | Path traversal in file operations (`File.read`, `File.open`, `IO.read`, etc.) |
 | `SendFile` | Path traversal in `send_file` |
+| `PathnameTraversal` | Path traversal via `Rails.root.join` / `Pathname#join` with user input |
 | `Render` | Dynamic template paths in `render` |
 | `FileDisclosure` | Static file existence disclosure in older Rails versions |
 
@@ -118,6 +119,9 @@ The directive only applies to the named checks on the next line; a directive wit
 | `PermitAttributes` | Dangerous or privilege-granting attributes permitted via strong parameters (`admin`, `role`, `account_id`, etc.) |
 | `CreateWith` | Strong parameters bypass in `create_with` (CVE-2014-3514) |
 | `CsrfSetting` | Controllers disabling `protect_from_forgery` / `skip_forgery_protection` |
+| `SkipBeforeAction` | `skip_before_action` / `skip_before_filter` on auth or CSRF filters without `:only` |
+| `UnscopedFind` | Unscoped `Model.find(params[:id])` / `find_by(id: ...)` IDOR hint (low confidence) |
+| `Ransack` | Unsafe Ransack `< 4.0` queries or overly permissive `ransackable_attributes` / `ransackable_associations` |
 | `DefaultRoutes` | Dangerous wildcard/default routes |
 | `FilterSkipping` | Default routes filter skipping (CVE-2011-2929) |
 
@@ -128,6 +132,9 @@ The directive only applies to the named checks on the next line; a directive wit
 | `SslVerification` | Disabled TLS/SSL certificate verification (`OpenSSL::SSL::VERIFY_NONE`, `ssl_verify: false`, etc.) |
 | `ForceSsl` | `config.force_ssl` disabled or missing in production |
 | `SessionSettings` | Insecure session cookie settings (`httponly: false`, `secure: false`, `same_site: :none`, disabled `cookies_same_site_protection`) |
+| `SessionManipulation` | User input used as a `session[...]` key or merged directly into `session` |
+| `Secrets` | Hardcoded API tokens, private keys, and Rails `secret_key_base` / `secret_token` literals |
+| `RegexDos` | User input interpolated into regexes or passed to `Regexp.new` / `Regexp.compile` without `Regexp.escape` |
 | `CookieSerialization` | Marshal cookie serialization strategy |
 | `DetailedExceptions` | Detailed exception pages enabled in production |
 | `BasicAuth` | Hardcoded HTTP Basic Authentication passwords |
