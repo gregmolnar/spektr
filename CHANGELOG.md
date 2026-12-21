@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.1
+
 * `UnscopedFind`: skip finds authorized via Pundit/ActionPolicy/CanCanCan (`authorize`, `authorize!`, `authorize_resource`, `load_and_authorize_resource`), including `before_action` and helper-method finders when all covered actions authorize the loaded record
 * Prefer `Gemfile.lock` over `.ruby-version` when detecting the Ruby version, and avoid false positives in `Ruby2Shell` when only a major.minor version (e.g. `3.4`) is specified
 
