@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `UnscopedFind`: skip finds authorized via Pundit/ActionPolicy/CanCanCan (`authorize`, `authorize!`, `authorize_resource`, `load_and_authorize_resource`), including `before_action` and helper-method finders when all covered actions authorize the loaded record
+
 ## 1.2.0
 
 * New checks: `SkipBeforeAction`, `Secrets`, `PathnameTraversal`, `SessionManipulation`, `RegexDos`, `Ransack`, and `UnscopedFind` (low confidence)
