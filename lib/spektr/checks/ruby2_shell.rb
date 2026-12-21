@@ -34,7 +34,11 @@ module Spektr
       private
 
       def fixed_version_for(version)
-        if version < Gem::Version.new("3.3.14")
+        if version < Gem::Version.new("3.3.0")
+          "3.3.14"
+        elsif version.segments.size < 3
+          nil
+        elsif version < Gem::Version.new("3.3.14")
           "3.3.14"
         elsif version >= Gem::Version.new("3.4.0") && version < Gem::Version.new("3.4.13")
           "3.4.13"

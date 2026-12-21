@@ -223,7 +223,7 @@ module Spektr
       @rails_version = spec && Gem::Version.new(spec.version)
     end
 
-    # The Ruby version from .ruby-version, Gemfile.lock, or .tool-versions.
+    # The Ruby version from Gemfile.lock, .ruby-version, or .tool-versions.
     # nil when unknown.
     def ruby_version
       return @ruby_version if defined?(@ruby_version)
@@ -244,19 +244,19 @@ module Spektr
     end
 
     def detect_ruby_version
+      if (lockfile_ruby = lockfile_parser&.ruby_version)
+        version = lockfile_ruby[/\d+\.\d+(?:\.\d+)?/]
+        if version
+          @ruby_version_source = 'Gemfile.lock'
+          return version
+        end
+      end
+
       version_file = File.join(@root, '.ruby-version')
       if File.exist?(version_file)
         version = File.read(version_file).lines.first&.strip&.slice(/\d+\.\d+(?:\.\d+)?/)
         if version
           @ruby_version_source = '.ruby-version'
-          return version
-        end
-      end
-
-      if (lockfile_ruby = lockfile_parser&.ruby_version)
-        version = lockfile_ruby[/\d+\.\d+(?:\.\d+)?/]
-        if version
-          @ruby_version_source = 'Gemfile.lock'
           return version
         end
       end
