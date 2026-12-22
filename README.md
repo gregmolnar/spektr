@@ -88,6 +88,7 @@ The directive only applies to the named checks on the next line; a directive wit
 | `UnsafeReflection` | User-controlled `constantize`, `safe_constantize`, `const_get`, or `method` |
 | `TemplateInjection` | Server-side template injection via `ERB.new`, `Haml`, `Slim`, or inline `render` |
 | `Deserialize` | Unsafe deserialization via `Marshal`, `YAML`/`Psych`, `Oj`, or `CSV` |
+| `GlobalId` | Unsigned GlobalID lookups (`GlobalID::Locator.locate`, `locate_many`, `GlobalID.find`, `GlobalID.parse(...).find`) with user input |
 
 ### Cross-Site Scripting & Redirects
 

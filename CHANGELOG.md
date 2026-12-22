@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* New check: `GlobalId` — detects unsigned GlobalID lookups (`GlobalID::Locator.locate`, `locate_many`, `GlobalID.find`, `GlobalID.parse`/`new` + `find`/`model_class`) with user-supplied input (inspired by GHSA-2hfv-m83w-6rr5)
+
 ## 1.2.1
 
 * `UnscopedFind`: skip finds authorized via Pundit/ActionPolicy/CanCanCan (`authorize`, `authorize!`, `authorize_resource`, `load_and_authorize_resource`), including `before_action` and helper-method finders when all covered actions authorize the loaded record
